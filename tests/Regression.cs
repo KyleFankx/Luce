@@ -1,0 +1,570 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Input;
+
+namespace Luce
+{
+    static class Test
+    {
+        [STAThread]
+        public static int Main()
+        {
+            AppContext.SetSwitch("Switch.System.Windows.DoNotScaleForDpiChanges", false);
+            AppContext.SetSwitch("Switch.System.Windows.DoNotUsePresentationDpiCapabilityTier2OrGreater", false);
+            var app = new Application();
+            var viewer = new Viewer
+            {
+                ShowInTaskbar = false,
+                ShowActivated = false,
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = -20000, Top = -20000, Width = 900, Height = 560
+            };
+            int result = 1;
+            viewer.Loaded += async delegate
+            {
+                try
+                {
+                    await viewer.RunChecks();
+                    Console.WriteLine("All regression checks passed.");
+                    result = 0;
+                }
+                catch (Exception error)
+                {
+                    Console.Error.WriteLine(error);
+                }
+                finally { viewer.Close(); }
+            };
+            app.Run(viewer);
+            return result;
+        }
+    }
+
+    // Built only by tests/Run.ps1. Exercise the real dispatcher and controls without exposing test APIs.
+    partial class Viewer
+    {
+        static void Require(bool condition, string message)
+        {
+            if (!condition) throw new InvalidOperationException(message);
+        }
+
+        static async Task Until(Func<bool> ready, string operation)
+        {
+            for (int i = 0; i < 500; i++)
+            {
+                if (ready()) return;
+                await Task.Delay(40);
+            }
+            throw new TimeoutException(operation);
+        }
+
+        public async Task RunChecks()
+        {
+            var policy = new PreloadPolicy();
+            Require(policy.Before == 25 && policy.After == 25, "Default preload window");
+            for (int i = 0; i < 3; i++) policy.Observe(340);
+            Require(policy.Before == 25 && policy.After == 25, "Manual preload must stay fixed");
+            policy = new PreloadPolicy(automatic: true);
+            for (int i = 0; i < 3; i++) policy.Observe(340);
+            Require(policy.Before == 45 && policy.After == 30, "Slow storage preload window");
+            policy = new PreloadPolicy(65, 6, true);
+            for (int i = 0; i < 3; i++) policy.Observe(350);
+            Require(policy.Before == 65 && policy.After == 30 && policy.AfterCount == 6, "Automatic mode changed manual counts");
+            policy = new PreloadPolicy(-1, 999);
+            Require(policy.Before == 0 && policy.After == PreloadPolicy.MaxCount, "Invalid preload counts");
+            cache.Policy = new PreloadPolicy();
+
+            string folder = Path.GetFullPath(Path.Combine(".build", "checks-" + Guid.NewGuid().ToString("N")));
+            var files = new[] { 1, 2, 3, 4, 5, 6, 10 }.Select(i => Path.Combine(folder, i + ".jpg")).ToArray();
+            Directory.CreateDirectory(folder);
+            try
+            {
+                foreach (string file in files) File.Copy("windows/Assets/cover.jpg", file);
+                showGraph = false;
+                Open(files[4]);
+                Move(-1);
+                Open(folder);
+                Move(-1);
+                Move(1);
+                await Until(() => opening == null && photos.Count == files.Length && photos.All(p => p.Preview != null),
+                    "Loading the most recent folder");
+                Require(index == 1 && photos.Select(p => p.FileName).SequenceEqual(files),
+                    "Apply each early key in order to the newest folder, including boundary clamping");
+                await Until(() => cache.Detail(Current) != null, "Settled original with graph disabled");
+                Require(photos.All(p => p.Bins == null) && scanning == null && !graph.IsVisible &&
+                    hdrPhotos.Count == 0 && reviewing == null && reviewed.Count == 0,
+                    "Ordinary viewing should not initiate hidden work");
+                showGraph = true;
+                UpdateGraph();
+                await Until(() => Current.ExactBins && graph.IsVisible, "Enable graph on a cached image");
+                Require(FocusManager.GetFocusedElement(this) == root, "Missing initial keyboard focus target");
+                Require(PhotoData.MetadataText(new[] { "NIKKOR", "Z 24-120mm", " " }) == "NIKKOR Z 24-120mm",
+                    "EXIF lens array");
+                Move(-1);
+                await Until(() => graph.IsVisible, "Graph after navigation");
+                await CheckSingleZoom();
+                await CheckRatings(folder);
+                await CheckEncoding();
+                await CheckInfoDock();
+                await CheckSettings();
+                await CheckFullscreen();
+                await CheckStacks(files);
+                await CheckComparison();
+                var old = photos;
+                Reset(new List<Photo>(), -1, false);
+                await Until(() => scanning == null, "Cancelling histogram scans");
+                Require(old.All(p => p.Thumb == null && p.Preview == null && p.Bins == null && cache.Detail(p) == null),
+                    "Old collection retained image buffers");
+                Require(picture.Item == null && picture.Fading == null && board.Children.Count == 0, "Detached views");
+                await CheckFolders(folder);
+            }
+            finally
+            {
+                foreach (string file in files) File.Delete(file);
+                Directory.Delete(folder);
+            }
+        }
+
+        async Task CheckFullscreen()
+        {
+            var before = WindowState;
+            Opacity = 0;
+            for (int i = 0; i < 3; i++)
+            {
+                Fullscreen();
+                await Task.Delay(60);
+                Require(fullScreen && exitScreen.IsVisible && !header.IsVisible, "Missing fullscreen controls");
+                exitScreen.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await Task.Delay(60);
+                Require(!fullScreen && !exitScreen.IsVisible && header.IsVisible && WindowState == before, "Fullscreen restore");
+            }
+            await Task.Delay(170);
+            Console.WriteLine("Repeated fullscreen entry and button exit passed.");
+        }
+
+        async Task CheckStacks(string[] files)
+        {
+            cache.Policy = new PreloadPolicy(1, 2);
+            Select(2);
+            Require(photos.Where(p => p.Preview != null).SequenceEqual(photos.Skip(1).Take(4)), "Asymmetric cache eviction");
+            cache.Policy = new PreloadPolicy(0, 0);
+            Plan();
+            Require(photos.Count(p => p.Preview != null) == 1 && Current.Preview != null, "Zero-radius cache");
+            Rate(5);
+            ToggleStacks();
+            await Until(() => grouping == null, "Group after pending rating");
+            var stacks = fields.Children.OfType<Grid>().Select(row => (RatingStack)row.Tag).ToArray();
+            Require(stacks.Sum(g => g.Count) == photos.Count && stacks[0].Paths.SequenceEqual(new[] { Current.FileName }),
+                "Stacks must reflect the active filmstrip and saved rating");
+            Rate(3);
+            Rate(4);
+            await Until(() => grouping == null, "Refreshing groups after re-rating");
+            Require(PhotoData.ReadStars(Current.FileName) == 4, "Cold metadata reading");
+            var group = (RatingStack)fields.Children.OfType<Grid>().First().Tag;
+            var data = group.FileDrop();
+            Require(data.GetFileDropList().Cast<string>().SequenceEqual(new[] { Current.FileName }) &&
+                ((MemoryStream)data.GetData("Preferred DropEffect")).ReadByte() == (int)DragDropEffects.Copy, "Copy-only drop");
+            ClosePanel(false);
+            var raw = Path.ChangeExtension(files[0], ".NEF");
+            var broken = files[0] + ".broken.jpg";
+            try
+            {
+                File.WriteAllBytes(raw, new byte[4]);
+                File.WriteAllBytes(broken, new byte[4]);
+                Rating.Save(raw, 4);
+                var cold = new[] { raw, broken, raw + ".missing.jpg", files[2], files[2] }
+                    .Select(p => new RatingStack.Entry(new Photo(p))).ToArray();
+                var groups = RatingStack.Collect(cold, System.Threading.CancellationToken.None);
+                Require(groups.Sum(g => g.Count) == 2 && groups[4].Paths.SequenceEqual(new[] { raw, Rating.Sidecar(raw), files[2] }),
+                    "Only active items and matching sidecars; no duplicates or history");
+            }
+            finally
+            {
+                File.Delete(broken);
+                File.Delete(Rating.Sidecar(raw));
+                File.Delete(raw);
+            }
+            Open(files[0], files[1]);
+            await Until(() => opening == null && Current.Preview != null, "Small replacement list");
+            ToggleStacks();
+            await Until(() => grouping == null, "Rebuilding group snapshot");
+            Require(cache.Before == 0 && cache.After == 0 && fields.Children.OfType<Grid>()
+                .SelectMany(row => ((RatingStack)row.Tag).Paths).OrderBy(s => s).SequenceEqual(files.Take(2)), "Old group survived replacement");
+            ClosePanel(false);
+            cache.Policy = new PreloadPolicy();
+            Open(files);
+            await Until(() => opening == null && photos.All(p => p.Preview != null && p.Bins != null), "Restore test collection");
+            Console.WriteLine("Custom preloading, drag payload, XMP, rating updates and session isolation passed.");
+        }
+
+        async Task CheckFolders(string rootPath)
+        {
+            var a = Path.Combine(rootPath, "B", "拍摄2");
+            var b = Path.Combine(rootPath, "A", "拍摄10");
+            var c = Path.Combine(rootPath, "A", "拍摄2");
+            var files = new[] { Path.Combine(c, "2.jpg"), Path.Combine(a, "2.jpg"), Path.Combine(a, "10.jpg"),
+                Path.Combine(b, "1.jpg"), Path.Combine(b, "2.jpg") };
+            foreach (var path in new[] { a, b, c }) Directory.CreateDirectory(path);
+            try
+            {
+                foreach (var path in files) File.Copy("windows/Assets/cover.jpg", path);
+                Open(b, a, a + Path.DirectorySeparatorChar, Path.Combine(rootPath, "missing"));
+                await Until(() => opening == null && photos.All(p => p.Preview != null), "Multi-folder preload");
+                Require(MultipleFolders && photos.Select(p => p.FileName).SequenceEqual(files.Skip(1)),
+                    "Folder names before file names, natural order, path deduplication");
+                Move(1);
+                Move(1);
+                Require(Current.FileName == files[3] && Current.Preview != null, "Forward across a folder boundary");
+                root.UpdateLayout();
+                Require(Equals(folderAddress.ToolTip, b) && folderAddress.Text.EndsWith("拍摄10"), "Wrong folder address");
+                Move(-1);
+                Require(Current.FileName == files[2] && Equals(folderAddress.ToolTip, a), "Back across a folder boundary");
+                Select(0);
+                Rate(4);
+                Zoom(1, null);
+                await Until(() => cache.Detail(Current) != null && !renderingZoom, "Original before merge");
+                var current = Current;
+                var sharp = picture.Source;
+                OpenDropped(new[] { c, a }, false);
+                await Until(() => opening == null && photos.All(p => p.Preview != null), "Add a different parent folder");
+                Require(photos.Select(p => p.FileName).SequenceEqual(files) && index == 1 && Current == current &&
+                    picture.Source == sharp && ZoomFactor() == 1 && Current.Stars == 4, "Merge lost selection, zoom or original");
+                await ratings.DrainAsync();
+                Require(Decoder.Load(files[1], 300).Data.Stars == 4 && Decoder.Load(files[0], 300).Data.Stars != 4,
+                    "Identically named files must have independent ratings");
+                var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                Require(BatchPath(photos[0], rootPath, used) != BatchPath(photos[1], rootPath, used), "Duplicate batch output");
+                ShowFolders();
+                var list = (StackPanel)((ScrollViewer)((Border)menu.Child).Child).Content;
+                var rows = list.Children.OfType<Grid>().ToArray();
+                Require(rows.Length == 3 && menu.IsOpen, "Folder menu");
+                ((Button)rows[0].Children[1]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Require(!menu.IsOpen && Current == current && photos.Count == 4 && File.Exists(files[0]), "Remove only from view");
+                await Until(() => photos.All(p => p.Preview != null), "Reload after removal");
+                TogglePane(2);
+                Activate(panes[1]);
+                Require(Equals(folderAddress.ToolTip, b), "Active comparison folder");
+                Activate(panes[0]);
+                ZoomPanes(panes[0], 2, null, true);
+                var before = panes.Select(p => photos[p.Index]).ToArray();
+                AddPaths(new[] { c });
+                AddPaths(new[] { a, b });
+                await Until(() => opening == null, "Queued additions");
+                Require(Current == current && Comparing && panes.All(p => p.Ratio == 2) &&
+                    panes.Select(p => photos[p.Index]).SequenceEqual(before) && photos.Count == 5, "Re-indexing compared photos");
+                Open(files[4], files[2]);
+                await Until(() => opening == null, "Multiple files");
+                Require(photos.Select(p => p.FileName).SequenceEqual(new[] { files[2], files[4] }), "Explicit files only");
+                openPhoto.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                list = (StackPanel)((ScrollViewer)((Border)menu.Child).Child).Content;
+                Require(menu.IsOpen && list.Children.OfType<Button>().Select(x => x.ToolTip as string)
+                    .SequenceEqual(new[] { "打开照片…", "添加照片…" }), "Open and add photo menu");
+                menu.IsOpen = false;
+                current = Current;
+                TogglePane(1);
+                AddPaths(new[] { files[1] });
+                await Until(() => opening == null, "Add one photo");
+                Require(Current == current && photos.Select(p => p.FileName).SequenceEqual(new[] { files[1], files[2], files[4] }),
+                    "Adding one file included unselected siblings or lost the current photo");
+                AddPaths(new[] { files[3], files[1], files[0] });
+                await Until(() => opening == null, "Add individual photos across folders");
+                Require(Current == current && photos.Select(p => p.FileName).SequenceEqual(files) &&
+                    panes.Select(p => p.Index).SequenceEqual(new[] { 2, 4 }), "Added files changed the comparison or were duplicated");
+                Open(files[4]);
+                await Until(() => opening == null, "Single file");
+                Require(!MultipleFolders && index == 1 && photos.Count == 2 && Current.FileName == files[4], "Single file siblings");
+                Open(a, c);
+                AddPaths(new[] { b });
+                Open(b);
+                await Until(() => opening == null, "Superseded multi-folder request");
+                Require(photos.Count == 2 && photos.All(p => p.Folder == b), "An obsolete folder request survived");
+                Console.WriteLine("Folder order, duplicate names, boundary navigation, additions, removal and selection passed.");
+            }
+            finally
+            {
+                Reset(new List<Photo>(), -1, false);
+                foreach (var file in files) File.Delete(file);
+                foreach (var path in new[] { a, b, c, Path.GetDirectoryName(a), Path.GetDirectoryName(b) })
+                    Directory.Delete(path);
+            }
+        }
+
+        async Task CheckRatings(string folder)
+        {
+            var target = Current;
+            var proposal = new Candidate(target) { Result = new Verdict { Stars = 3 } };
+            Rate(5);
+            Rate(1);
+            Rate(4);
+            await ratings.DrainAsync();
+            Require(Current == target && target.Stars == 4 && Decoder.Load(target.FileName, 300).Data.Stars == 4,
+                "Last manual rating must persist without advancing");
+            Rate(0);
+            await ratings.DrainAsync();
+            Require(!proposal.CanApply, "Clearing a rating must invalidate earlier reviews");
+            bool stale = await ratings.ApplySuggestionAsync(target, 3, proposal.Revision, () => true);
+            bool changed = await ratings.ApplySuggestionAsync(target, 3, target.Revision, () => false);
+            Require(!stale && !changed && target.Stars == 0, "Rejected stale review or changed file");
+            bool applied = await ratings.ApplySuggestionAsync(target, 3, target.Revision, () => true);
+            Require(applied && target.Stars == 3, "Current suggestion");
+            Rate(2);
+            Open(folder);
+            await Until(() => opening == null && Current != target && photos.All(p => p.Preview != null), "Reopening folder");
+            Require(Current.Stars == 2, "Folder switch lost a pending rating");
+
+            int errors = 0;
+            var queue = new RatingQueue((photo, error) => errors++);
+            var missing = new Photo(Path.Combine(folder, "missing.jpg"));
+            missing.Apply(new PhotoData { Stars = 2 });
+            queue.Set(missing, 4);
+            await queue.DrainAsync();
+            Require(errors == 1 && missing.Stars == 2, "Failed writes must restore the saved rating");
+            Console.WriteLine("Folder switching, rating persistence, rollback and review conflicts passed.");
+        }
+
+        async Task CheckEncoding()
+        {
+            var item = Current;
+            var original = File.ReadAllBytes(item.FileName);
+            var encoded = await Task.Run(() => EncodeJpeg(item, 85, 0, false));
+            Require(encoded.Width == item.Data.W && encoded.Height == item.Data.H, "Export changed the resolution");
+            var request = await Task.Run(() => new Candidate(item).Encode());
+            Require(request.StartsWith("data:image/jpeg;base64,"), "Review image format");
+            Require(original.SequenceEqual(File.ReadAllBytes(item.FileName)), "Encoding modified the source");
+            await Until(() => item.ExactBins, "Full-resolution histogram");
+            Require(item.Bins.Sum() == 3 * item.Data.W * item.Data.H, "Histogram pixel count");
+        }
+
+        static Rect GraphBounds(GraphFrame frame)
+        {
+            var region = (Grid)frame.Parent;
+            return new Rect(frame.TranslatePoint(new Point(), region), frame.RenderSize);
+        }
+
+        static void CheckGraphCorner(GraphFrame frame)
+        {
+            var region = (Grid)frame.Parent;
+            var bounds = GraphBounds(frame);
+            Require(frame.IsVisible && Math.Abs(bounds.Top - frame.Margin.Top) < 2 &&
+                Math.Abs(region.ActualWidth - bounds.Right - frame.Margin.Right) < 2,
+                "Histogram must stay in the top right of its viewport");
+        }
+
+        async Task CheckSingleZoom()
+        {
+            root.UpdateLayout();
+            CheckGraphCorner(graph);
+            var initial = GraphBounds(graph);
+            var transform = picture.RenderTransform;
+            var centre = new Point(canvas.ActualWidth / 2, canvas.ActualHeight / 2);
+            var before = ZoomFactor();
+            for (int n = 0; n < 16; n++) Zoom(ZoomFactor() * WheelStep(15), centre);
+            Require(Math.Abs(ZoomFactor() - before * WheelStep(240)) < .0001, "Fractional wheel deltas");
+            await Until(() => !renderingZoom, "Single motion did not finish");
+            Require(picture.RenderTransform == transform && GraphBounds(graph) == initial, "Zoom moved the histogram");
+            Zoom(1, centre);
+            await Until(() => !renderingZoom && cache.Detail(Current) != null, "Single detail decode");
+            var sharp = picture.Source;
+            var reference = Decoder.Thumbnail(cache.Detail(Current));
+            var tile = Current.Thumb;
+            int stride = reference.PixelWidth * 4;
+            var expected = new byte[stride * reference.PixelHeight];
+            var actual = new byte[expected.Length];
+            reference.CopyPixels(expected, stride, 0);
+            tile.CopyPixels(actual, stride, 0);
+            Require(Current.OriginalThumb && tile.PixelWidth == reference.PixelWidth &&
+                tile.PixelHeight == reference.PixelHeight && expected.SequenceEqual(actual), "Filmstrip differs from original");
+            var matrix = picture.RenderTransform.Value;
+            Require(cache.Detail(Current).PixelWidth == Current.Data.W && cache.Detail(Current).PixelHeight == Current.Data.H &&
+                Math.Abs(matrix.M11 * Dpi - 1) < 1e-7 && Math.Abs(matrix.M22 * Dpi - 1) < 1e-7 &&
+                Math.Abs(matrix.OffsetX * Dpi - Math.Round(matrix.OffsetX * Dpi)) < 1e-7 &&
+                Math.Abs(matrix.OffsetY * Dpi - Math.Round(matrix.OffsetY * Dpi)) < 1e-7, "1:1 pixel alignment");
+            pan += new Vector(32, 0);
+            LayoutImage();
+            root.UpdateLayout();
+            Require(picture.RenderTransform.Value.OffsetX != matrix.OffsetX && GraphBounds(graph) == initial,
+                "Panning must move only the photo");
+            Fit();
+            await Until(() => !renderingZoom, "Fit did not settle");
+            Zoom(1, centre);
+            await Until(() => !renderingZoom, "Second zoom did not settle");
+            Require(picture.Source == sharp && cache.Detail(Current) == sharp && GraphBounds(graph) == initial,
+                "Fit then zoom should reuse the sharp bitmap");
+            Require(RenderOptions.GetBitmapScalingMode(picture) == BitmapScalingMode.HighQuality, "Final sampling quality");
+            var old = Current;
+            Move(1);
+            Require(cache.Detail(old) == null && !renderingZoom, "Navigation retained the old detail");
+            Move(-1);
+            Console.WriteLine("Early navigation, EXIF, fractional zoom, fixed histogram and detail reuse passed.");
+        }
+
+        async Task CheckInfoDock()
+        {
+            var current = Current;
+            int openingSamples = 0, closingSamples = 0;
+            foreach (int duration in new[] { Motion.Panel, Motion.Close, 90, 55, Motion.Panel, Motion.Close })
+            {
+                Info();
+                var elapsed = System.Diagnostics.Stopwatch.StartNew();
+                do
+                {
+                    await Task.Delay(16);
+                    root.UpdateLayout();
+                    if (!details.IsVisible) break;
+                    var left = details.TranslatePoint(new Point(), stage).X;
+                    var right = graph.TranslatePoint(new Point(graph.ActualWidth, 0), stage).X;
+                    Require(graph.IsVisible && Math.Abs(left - right - graph.Margin.Right) < 2, "Histogram detached from inspector");
+                    if (left > stage.ActualWidth - panelWidth + 2 && left < stage.ActualWidth - 2)
+                    {
+                        if (panelMode == PanelMode.Info) openingSamples++;
+                        else closingSamples++;
+                    }
+                } while (elapsed.ElapsedMilliseconds < duration);
+            }
+            await Until(() => !details.IsVisible, "Rapidly reversing the inspector");
+            CheckGraphCorner(graph);
+            Require(Current == current && Math.Abs(photoArea.ActualWidth - stage.ActualWidth) < 1, "Dock left an inset");
+            Require(!Motion.Enabled || (openingSamples > 0 && closingSamples > 0), "Inspector skipped motion");
+            Console.WriteLine("Inspector alignment passed on {0} opening and {1} closing samples.", openingSamples, closingSamples);
+        }
+
+        async Task CheckSettings()
+        {
+            var photo = Current;
+            connections = new Connections();
+            Zoom(2, null);
+            ShowSettings();
+            await Task.Delay(Motion.Panel + 60);
+            root.UpdateLayout();
+            double w = photoArea.ActualWidth;
+            Require(w > 0 && graph.IsVisible && w + details.ActualWidth <= stage.ActualWidth + 1,
+                "Settings must dock beside the photo");
+            CheckGraphCorner(graph);
+            foreach (int page in new[] { 1, 2, 0, 1, 3 })
+            {
+                tabButtons[page].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                root.UpdateLayout();
+                Require(panelMode == Pages[page] && Math.Abs(w - photoArea.ActualWidth) < 1 &&
+                    Grid.GetColumn(tabMark) == page && graph.Tag == photo, "Switching settings moved the preview");
+            }
+            tabButtons[2].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var saved = connections.List[0].Model;
+            fields.Children.OfType<TextBox>().First().Text = "unsaved-model";
+            ShowConnection(1);
+            ShowConnection(0);
+            tabButtons[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            tabButtons[2].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Require(fields.Children.OfType<TextBox>().First().Text == "unsaved-model" && connections.List[0].Model == saved,
+                "Switching tabs should keep the draft separate from the active model");
+            tabButtons[3].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Width = 480;
+            Height = 360;
+            await Until(() => !photoArea.IsVisible && panelScroll.ScrollableHeight > 0, "Compact settings layout");
+            Require(panelHeader.IsVisible && tabButtons.All(t => t.IsVisible) &&
+                Math.Abs(stage.ActualWidth - details.ActualWidth) < 1, "Narrow window clipped the settings");
+            Require(fields.Children.OfType<Button>().Count() == 6, "Component and font credits");
+            for (int i = 0; i < 6; i++)
+            {
+                var component = fields.Children.OfType<Button>().ElementAt(i);
+                component.BringIntoView();
+                root.UpdateLayout();
+                double offset = panelScroll.VerticalOffset;
+                component.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                root.UpdateLayout();
+                Require(panelMode == PanelMode.License && fields.Children.OfType<TextBlock>().Any(t => t.Text.Length > 450),
+                    "Missing offline license");
+                panelScroll.ScrollToEnd();
+                root.UpdateLayout();
+                BackOrClose();
+                root.UpdateLayout();
+                Require(panelMode == PanelMode.About && Math.Abs(panelScroll.VerticalOffset - offset) < 1,
+                    "Lost the component list position on return");
+            }
+            ClosePanel();
+            Width = 900;
+            Height = 560;
+            await Until(() => photoArea.IsVisible && photoArea.ActualWidth > 850, "Returning to the preview");
+            Require(Current == photo && ZoomFactor() == 2 && graph.IsVisible, "Settings lost the photo or zoom");
+            await Until(() => !details.IsVisible && panelBody.Children.Count == 1, "Closing settings with active transitions");
+            Require(drafts == null && readConnectionForm == null, "Closing settings retained the connection form");
+            Fit();
+            Console.WriteLine("Settings, rapid page changes, responsive layout and all six license pages passed.");
+        }
+
+        async Task CheckComparison()
+        {
+            var sizes = new[] { new Size(480, 360), new Size(720, 1080), new Size(1280, 720), new Size(2400, 720) };
+            for (int i = 1; i < MaxPanes; i++)
+            {
+                photos[i].Turns = i % 2;
+                TogglePane(i);
+                Require(panes.Count == i + 1, "Adding a pane");
+                foreach (var size in sizes)
+                {
+                    Width = size.Width;
+                    Height = size.Height;
+                    await Task.Delay(60);
+                    root.UpdateLayout();
+                    foreach (var pane in panes) CheckPane(pane);
+                }
+            }
+            Width = 900;
+            Height = 560;
+            await Task.Delay(100);
+            var first = panes[0];
+            var frames = panes.Select(p => GraphBounds(p.Graph)).ToArray();
+            ZoomPanes(first, 3, null, false);
+            Require(panes[1].Ratio == 1, "Independent zoom affected a neighbour");
+            ZoomPanes(first, 12, null, true);
+            Require(panes.All(p => p.Ratio > 1), "Linked zoom");
+            await Until(() => panes.All(p => cache.Detail(photos[p.Index]) != null), "Full-resolution detail");
+            foreach (var p in panes)
+            {
+                var item = photos[p.Index];
+                Require(cache.Detail(item).PixelWidth == item.Data.W && cache.Detail(item).PixelHeight == item.Data.H,
+                    "Comparison silently downscaled an original");
+            }
+            var sharp = cache.Detail(Current);
+            ZoomPanes(first, 1, null, false);
+            await Until(() => !renderingZoom, "Comparison zoom did not settle");
+            Require(first.PhotoView.Source == sharp && panes[1].Ratio > 1, "Zoom out discarded detail too early");
+            Require(panes.Select(p => GraphBounds(p.Graph)).SequenceEqual(frames), "Linked zoom moved histograms");
+            ZoomPanes(first, 12, null, false);
+            Require(first.PhotoView.Source == sharp, "Lost detail on quick reversal");
+            releaseDetail.Interval = TimeSpan.FromMilliseconds(150);
+            ZoomPanes(first, 1, null, false);
+            await Until(() => !renderingZoom && cache.Detail(Current) == null, "Eviction after zoom-out grace period");
+            Require(first.PhotoView.Source == Current.Preview && panes[1].Ratio > 1, "Release only the affected pane");
+            while (Comparing)
+            {
+                var removed = panes[0];
+                removed.Remove.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Require(!panes.Contains(removed) && removed.PhotoView.Source == null, "Close button and release");
+            }
+            Require(index == MaxPanes - 1 && board.Children.Count == 0, "Return to the last remaining photo");
+            Console.WriteLine("Comparison layouts, per-photo controls, linked zoom and cache release passed.");
+        }
+
+        void CheckPane(Pane pane)
+        {
+            var corner = pane.Remove.TranslatePoint(new Point(), pane.Frame);
+            Require(pane.Remove.IsVisible && pane.Remove.IsEnabled && pane.Remove.ActualWidth > 22 &&
+                corner.Y < 1 && Math.Abs(corner.X + pane.Remove.ActualWidth - pane.Frame.ActualWidth) < 1,
+                "Close button missing from top right");
+            Require(pane.Graph.IsVisible && pane.Graph.Tag == photos[pane.Index], "Histogram bound to a different photo");
+            CheckGraphCorner(pane.Graph);
+            var image = pane.Display;
+            Require(image.Width > 0 && image.Height > 0 && image.Left >= -1 && image.Top >= -1 &&
+                image.Right <= pane.Bounds.Width + 1 && image.Bottom <= pane.Bounds.Height - CaptionHeight + 1,
+                "Fit cropped a photo");
+            foreach (var other in panes.Where(p => p != pane))
+                Require(!pane.Bounds.IntersectsWith(other.Bounds) && pane.Bounds.Size == other.Bounds.Size,
+                    "Overlapping or unequal panes");
+        }
+    }
+}

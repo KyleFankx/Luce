@@ -1,0 +1,11 @@
+* text=auto
+*.cs text eol=lf
+*.ps1 text eol=crlf
+*.ttf binary
+*.icc binary
+*.dll binary
+*.ico binary
+*.jpg binary
+*.png binary
+windows/fonts/*-LICENSE.txt -text -whitespace
+windows/Notices/*.txt -text -whitespace

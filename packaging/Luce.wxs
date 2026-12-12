@@ -1,0 +1,27 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Luce" Manufacturer="KyleFankx" Version="$(var.Version)"
+           UpgradeCode="DE1BD2F5-25F3-4678-88DC-424D42552857" Scope="perUser" InstallerVersion="500">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Luce is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Icon Id="LuceIcon" SourceFile="windows\Assets\viewer.ico" />
+    <Property Id="ARPPRODUCTICON" Value="LuceIcon" />
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="Luce">
+          <Component Id="Viewer" Guid="1C1BE74A-E86B-4C5B-B56D-B362AF24D649">
+            <File Id="LuceExe" Source="dist\Luce.exe" />
+            <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="Luce"
+                      Target="[#LuceExe]" WorkingDirectory="INSTALLFOLDER" Icon="LuceIcon" />
+            <RegistryValue Root="HKCU" Key="Software\KyleFankx\Luce" Name="Version"
+                           Type="string" Value="[ProductVersion]" KeyPath="yes" />
+            <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
+          </Component>
+        </Directory>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <Feature Id="Luce" Title="Luce">
+      <ComponentRef Id="Viewer" />
+    </Feature>
+  </Package>
+</Wix>
