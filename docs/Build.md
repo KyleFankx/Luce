@@ -30,6 +30,29 @@ $raw = Get-ChildItem .\fixtures -File | Where-Object Extension -in '.nef','.nrw'
 | `packaging` | Asset checks, source allowlist, WiX package and LibRaw build flags. |
 | `tests` | Regression, camera fixture checks and playback stress tests. |
 
-## Release
+## Signing
 
+Only private release builds use the local key. The default build and GitHub Actions stay unsigned. Use the Windows SDK x64 SignTool and Windows PowerShell on the signing computer.
+
+```powershell
+.\windows\Build.ps1 -Out dist\SelfSigned\Luce.exe
+.\packaging\Package.ps1 -CertificateThumbprint F221ECF3CE2C2DD1CF47DDEEEEAB9EA0269ED4E9
+```
+
+The thumbprint selects the certificate in the current user's personal store. SignTool signs with SHA-256. Packaging signs the EXE before including it in the MSI, then signs the MSI and computes the checksums. Publish only the four files under `dist\SelfSigned`. Never upload a private key. This certificate expires on 2029-12-13 and these test signatures have no trusted timestamp.
+
+**KyleFankx · Luce.cer · SHA-256**
+
+`818952D38C8AE505903DC24943564D11A72E03ABDB8D0079E758A0E5926427CC`
+
+给试用者发送文件时，可以通过另一条可信渠道提供上面的指纹。以下命令计算签名者证书的 SHA-256，无需导入证书或更改系统信任配置。核对签名者之外，也要按 `SHA256SUMS.txt` 核对文件本身。
+
+```powershell
+$signer = (Get-AuthenticodeSignature -LiteralPath .\Luce.exe).SignerCertificate
+$sha = [Security.Cryptography.SHA256]::Create()
+try { [BitConverter]::ToString($sha.ComputeHash($signer.RawData)).Replace('-', '') }
+finally { $sha.Dispose() }
+```
+
+## Release
 Change [VERSION](../VERSION) once for the assembly, manifest and installer. Update [CHANGELOG](../CHANGELOG.md) and version-specific documentation. The workflow builds on main, pull requests and manual runs. Verify artifacts and checksums before tagging the tested commit. Publish the EXE, MSI and matching checksum file as one set. The repository and its releases are private. The workflow never publishes automatically.

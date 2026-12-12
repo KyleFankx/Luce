@@ -1,4 +1,12 @@
-# 1.5.0 · 验证记录 / Verification
+# Luce · 验证记录 / Verification
+
+## 1.5.1 · 2026-12-13
+
+已核对便携程序和安装包签名者、公开证书指纹、MSI 管理解包后的 EXE 与便携版哈希，以及签名版打开样图和退出。自签名证书未加入受信任根。系统报告证书链不受信任，实际安装、升级和卸载仍需设备验证。
+
+Verified the signer's certificate, public certificate hash, identical portable and MSI payloads, and signed application startup and exit. The certificate is self-signed and not publicly trusted.
+
+## 1.5.0
 
 2026-12-13 · Windows x64 · 本地测试结果仅代表本次样本与环境。Local results are specific to these fixtures and this machine.
 

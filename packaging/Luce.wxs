@@ -9,7 +9,7 @@
       <Directory Id="ProgramsFolder" Name="Programs">
         <Directory Id="INSTALLFOLDER" Name="Luce">
           <Component Id="Viewer" Guid="1C1BE74A-E86B-4C5B-B56D-B362AF24D649">
-            <File Id="LuceExe" Source="dist\Luce.exe" />
+            <File Id="LuceExe" Source="$(var.ExePath)" />
             <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="Luce"
                       Target="[#LuceExe]" WorkingDirectory="INSTALLFOLDER" Icon="LuceIcon" />
             <RegistryValue Root="HKCU" Key="Software\KyleFankx\Luce" Name="Version"

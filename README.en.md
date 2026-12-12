@@ -8,7 +8,9 @@ Step through a burst, compare the closest frames at 100%, then drag a stack of f
 
 ## Get started
 
-Sign in with a GitHub account that has access to this private repository. Choose the portable **Luce.exe** or the **per-user MSI** from [Releases](https://github.com/KyleFankx/Luce/releases/latest). The MSI adds a Start menu shortcut and an uninstall entry. Both use local user storage for preferences and on-demand codecs. This release is unsigned. Compare `Get-FileHash .\Luce.exe` with `SHA256SUMS.txt`.
+Sign in with a GitHub account that has access to this private repository. Choose the portable **Luce.exe** or the **per-user MSI** from [Releases](https://github.com/KyleFankx/Luce/releases/latest). The MSI adds a Start menu shortcut and an uninstall entry. Both use local user storage for preferences and on-demand codecs.
+
+The v1.5.1 release uses a **KyleFankx** self-signed certificate. Windows may warn or block execution because this certificate is not publicly trusted. Compare `Get-FileHash .\Luce.exe` with `SHA256SUMS.txt` and confirm the [certificate fingerprint](docs/Build.md#signing) through a trusted channel. The public certificate `Luce.cer` is for inspection only. No certificate installation is required.
 
 Target environment is Windows 10/11 x64 with .NET Framework 4.8. The interface is in Simplified Chinese. There is no macOS build.
 

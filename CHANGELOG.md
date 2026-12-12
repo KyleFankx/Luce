@@ -1,5 +1,11 @@
 # Luce · 版本记录
 
+## [1.5.1](https://github.com/KyleFankx/Luce/releases/tag/v1.5.1) · 2026-12-13
+
+便携版、安装包内的程序和 MSI 均使用 KyleFankx 自签名证书。发布附件增加公开证书及其 SHA-256 校验值。看图、评分和照片处理逻辑未变。
+
+The portable EXE, installed EXE and MSI carry a local SHA-256 Authenticode signature. Windows does not trust this self-signed certificate by default. CI builds remain unsigned.
+
 ## [1.5.0](https://github.com/KyleFankx/Luce/releases/tag/v1.5.0) · 2026-12-13
 
 首个整理为私有 GitHub Release 的 Windows x64 版本。

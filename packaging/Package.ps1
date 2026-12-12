@@ -1,9 +1,33 @@
+param([ValidatePattern('^[0-9A-Fa-f]{40}$')][string]$CertificateThumbprint)
 $ErrorActionPreference = 'Stop'
+
+# Only sign on an explicit request. The private key stays in the current user's personal store.
+function Set-LuceSignature([string]$Path) {
+    & $signTool sign /s My /sha1 $CertificateThumbprint /fd SHA256 /d Luce $Path
+    if ($LASTEXITCODE -ne 0) { throw "Signing failed: $Path" }
+    $signature = Get-AuthenticodeSignature -LiteralPath $Path
+    if ($signature.SignerCertificate.Thumbprint -ne $CertificateThumbprint -or $signature.Status -eq 'HashMismatch') {
+        throw "Signature check failed: $Path"
+    }
+}
+
 Push-Location -LiteralPath (Split-Path $PSScriptRoot)
 try {
     $version = (Get-Content -LiteralPath VERSION -Raw).Trim()
-    $exe = Get-Item -LiteralPath 'dist\Luce.exe'
+    $output = if ($CertificateThumbprint) { 'dist\SelfSigned' } else { 'dist' }
+    $exe = Get-Item -LiteralPath "$output\Luce.exe"
     if ($exe.VersionInfo.FileVersion -ne "$version.0") { throw 'Build Luce.exe from the current VERSION first.' }
+    if ($CertificateThumbprint) {
+        $kits = [Environment]::GetFolderPath('ProgramFilesX86')
+        $signTool = Get-ChildItem -Path "$kits\Windows Kits\10\bin\*\x64\signtool.exe" |
+            Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1 -ExpandProperty FullName
+        if (!$signTool) { throw 'Install the x64 Windows SDK signing tools.' }
+        $cert = Get-Item -LiteralPath "Cert:\CurrentUser\My\$CertificateThumbprint"
+        if (!$cert.HasPrivateKey -or $cert.NotAfter -lt (Get-Date)) { throw 'Missing or expired signing key.' }
+        Set-LuceSignature $exe.FullName
+        $publicCert = "$output\Luce.cer"
+        [IO.File]::WriteAllBytes((Join-Path $PWD $publicCert), $cert.RawData)
+    }
     $root = New-Item -ItemType Directory -Force -Path .build\pack
     $zip = Join-Path $root 'wix.zip'
     $hash = 'F30EF0C74E2A986126539C5780BE93AC24E8136EAF723B1937B26272703AE173'
@@ -12,13 +36,18 @@ try {
     }
     if ((Get-FileHash -LiteralPath $zip).Hash -ne $hash) { throw 'WiX package checksum mismatch.' }
     Expand-Archive -LiteralPath $zip -DestinationPath "$root\wix" -Force
-    $msi = "dist\Luce-$version-x64.msi"
-    & dotnet "$root\wix\tools\net6.0\any\wix.dll" build packaging\Luce.wxs -arch x64 -d "Version=$version" -intermediateFolder "$root\obj" -pdbtype none -o $msi
+    $msi = "$output\Luce-$version-x64.msi"
+    & dotnet "$root\wix\tools\net6.0\any\wix.dll" build packaging\Luce.wxs -arch x64 -d "Version=$version" -d "ExePath=$($exe.FullName)" -intermediateFolder "$root\obj" -pdbtype none -o $msi
     if ($LASTEXITCODE -ne 0) { throw 'WiX build failed.' }
-    @($exe.FullName, $msi) | ForEach-Object {
+    $files = @($exe.FullName, $msi)
+    if ($CertificateThumbprint) {
+        Set-LuceSignature $msi
+        $files += $publicCert
+    }
+    $files | ForEach-Object {
         $file = Get-FileHash -LiteralPath $_
         '{0}  {1}' -f $file.Hash.ToLowerInvariant(), (Split-Path $file.Path -Leaf)
-    } | Set-Content -LiteralPath 'dist\SHA256SUMS.txt' -Encoding ASCII
+    } | Set-Content -LiteralPath "$output\SHA256SUMS.txt" -Encoding ASCII
 } finally {
     Pop-Location
 }
