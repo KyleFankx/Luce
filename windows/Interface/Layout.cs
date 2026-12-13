@@ -248,6 +248,8 @@ namespace Luce
             stage.SizeChanged += delegate { PlacePanel(); };
             DpiChanged += delegate (object sender, DpiChangedEventArgs e)
             {
+                // Newly realized thumbnails also raise this routed event.
+                if (e.OriginalSource != this) return;
                 double ratio = e.OldDpi.DpiScaleX / e.NewDpi.DpiScaleX;
                 pan *= ratio;
                 foreach (var pane in panes)
@@ -281,6 +283,7 @@ namespace Luce
             hdrButton.Height = 24;
             hdrButton.Content = Label("HDR", 11, Dim);
             hdrButton.Background = Brushes.Transparent;
+            activeTools.Add(ActionButton(tools, "layers", "按星级分组", ToggleStacks));
             more = ActionButton(tools, "ellipsis", "更多操作", ShowMenu);
             Place(header, filename).HorizontalAlignment = HorizontalAlignment.Center;
             filename.IsHitTestVisible = false;
@@ -346,7 +349,7 @@ namespace Luce
             var left = Place(footer, photoStatus);
             left.Margin = new Thickness(7, 0, 0, 0);
             stripButton = ActionButton(left, "gallery-horizontal", "显示或隐藏胶片带  T", ToggleStrip, 31, null, 15);
-            play = ActionButton(left, "play", "播放或暂停幻灯片  F5", SlideShow, 30, null, 14);
+            play = ActionButton(left, "play", "播放或暂停照片  F5", SlideShow, 30, null, 14);
             left.Children.Add(Divider());
             left.Children.Add(position);
             position.Margin = new Thickness(8, 0, 13, 0);
@@ -407,7 +410,7 @@ namespace Luce
         {
             bool narrow = root.ActualWidth < 765;
             meter.FontSize = narrow ? 10.5 : 11.5;
-            meter.MaxWidth = narrow ? 128 : 244;
+            meter.MaxWidth = narrow ? 128 : root.ActualWidth < 900 ? 212 : 244;
             meter.Text = "读取  " + readout + (narrow ? "\n" : "     ") + "内存  " + memory;
         }
 
@@ -595,7 +598,6 @@ namespace Luce
             if (Current != null)
             {
                 if (!openPhoto.IsVisible) PhotoMenuItems(items);
-                add("layers", "按星级分组", KeyHint("stacks"), ToggleStacks);
                 if (RawPreview.Supports(Current.FileName))
                     add("file-image", RawCommand, KeyHint("raw"), InspectRaw);
                 if (!favorite.IsVisible)

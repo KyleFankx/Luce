@@ -38,11 +38,14 @@ namespace Luce
             var viewer = new Viewer();
             if (args.Length > 0)
                 viewer.Loaded += delegate { viewer.Open(args); };
+            viewer.Loaded += delegate { viewer.StartUpdateCheck(); };
             app.Run(viewer);
+            viewer.FinishUpdate();
         }
 
-        public Viewer()
+        public Viewer(string dataDirectory = null)
         {
+            directory = dataDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Luce");
             cache = new PhotoCache(LoadedPhoto);
             ratings = new RatingQueue(RatingFailed);
             ReadPreferences();
@@ -61,7 +64,7 @@ namespace Luce
             FocusManager.SetFocusedElement(this, root);
             Activated += delegate { if (!IsKeyboardFocusWithin) FocusViewer(); };
             photoArea.PreviewMouseDown += delegate { FocusViewer(); };
-            film.PreviewMouseDown += delegate { FocusViewer(); };
+            film.PreviewMouseDown += delegate { centerAfterResize = false; FocusViewer(); };
             PreviewKeyDown += OnKey;
             Closing += OnClosing;
             slide.Tick += delegate
@@ -79,7 +82,7 @@ namespace Luce
             resize.Tick += delegate
             {
                 resize.Stop();
-                CenterStrip();
+                if (centerAfterResize) CenterStrip();
                 Plan();
             };
             photoArea.MouseWheel += delegate (object sender, MouseWheelEventArgs e)
@@ -285,6 +288,7 @@ namespace Luce
 
         void ScheduleResize()
         {
+            centerAfterResize = true;
             resize.Stop();
             resize.Start();
         }
@@ -338,7 +342,7 @@ namespace Luce
                 Select(0);
             slide.Start();
             play.Content = Icon("pause", 16);
-            Notify("幻灯片播放中    ·    Esc 停止");
+            Notify("照片播放中    ·    Esc 停止");
         }
 
         void Stop()

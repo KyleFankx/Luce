@@ -5,6 +5,8 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Threading;
 using System.Windows.Media;
 using System.Windows.Input;
 
@@ -18,7 +20,8 @@ namespace Luce
             AppContext.SetSwitch("Switch.System.Windows.DoNotScaleForDpiChanges", false);
             AppContext.SetSwitch("Switch.System.Windows.DoNotUsePresentationDpiCapabilityTier2OrGreater", false);
             var app = new Application();
-            var viewer = new Viewer
+            string preferences = Path.GetFullPath(Path.Combine(".build", "prefs-" + Guid.NewGuid().ToString("N")));
+            var viewer = new Viewer(preferences)
             {
                 ShowInTaskbar = false,
                 ShowActivated = false,
@@ -41,6 +44,8 @@ namespace Luce
                 finally { viewer.Close(); }
             };
             app.Run(viewer);
+            File.Delete(Path.Combine(preferences, "display.txt"));
+            if (Directory.Exists(preferences)) Directory.Delete(preferences);
             return result;
         }
     }
@@ -122,12 +127,105 @@ namespace Luce
                     "Old collection retained image buffers");
                 Require(picture.Item == null && picture.Fading == null && board.Children.Count == 0, "Detached views");
                 await CheckFolders(folder);
+                await CheckFilmstrip();
+                CheckUpdates(folder);
             }
             finally
             {
                 foreach (string file in files) File.Delete(file);
                 Directory.Delete(folder);
             }
+        }
+
+        void CheckUpdates(string folder)
+        {
+            var version = new Version(1, 6, 0, 0);
+            Require(Release.NewerTag("v1.10.0", version) == "v1.10.0" &&
+                Release.NewerTag("v1.6.0", version) == null && Release.NewerTag("v1.5.1", version) == null,
+                "Stable update selection");
+            try { Release.NewerTag("v2.0.0-rc.1", version); throw new Exception("Accepted prerelease"); }
+            catch (InvalidDataException) { }
+            StartUpdateCheck();
+            Require(updateCheck == null, "Disabled updates started a request");
+            autoUpdate = true;
+            Require(SavePreferences(), "Saving the update preference");
+            autoUpdate = false;
+            ReadPreferences();
+            Require(autoUpdate, "Restoring the update preference");
+            using (var request = updateCheck = new System.Threading.CancellationTokenSource())
+            {
+                pendingUpdate = new Update("v2.0.0", false, new byte[] { 2 });
+                ToggleUpdates();
+                Require(request.IsCancellationRequested && pendingUpdate == null, "Pending update survived opt-out");
+            }
+            ReadPreferences();
+            Require(!autoUpdate, "Opt-out did not persist");
+            var path = Path.Combine(folder, "portable.test");
+            try
+            {
+                File.WriteAllBytes(path, new byte[] { 1 });
+                new Update("v2.0.0", false, new byte[] { 2 }).ReplacePortable(path);
+                Require(File.ReadAllBytes(path).Single() == 2 && File.ReadAllBytes(path + ".previous").Single() == 1,
+                    "Portable update or backup failed");
+            }
+            finally { File.Delete(path); File.Delete(path + ".previous"); }
+            Console.WriteLine("Stable releases, update opt-in, cancellation and portable replacement passed.");
+        }
+
+        async Task ScrollFilmstrip(params int[] deltas)
+        {
+            // Deliver the whole burst before WPF can commit a layout pass.
+            foreach (int delta in deltas)
+            {
+                var wheel = new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, delta)
+                    { RoutedEvent = Mouse.PreviewMouseWheelEvent };
+                track.RaiseEvent(wheel);
+                Require(wheel.Handled, "Filmstrip wheel escaped to the viewer");
+            }
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        }
+
+        async Task CheckFilmstrip()
+        {
+            Reset(Enumerable.Range(0, 80).Select(i => new Photo(i + ".jpg") { Broken = true }).ToList(), 0, false);
+            double originalWidth = Width;
+            foreach (int width in new[] { 480, 570, 675, 765, 805, 865, 900, 950, 1030, 1420 })
+            {
+                Width = width;
+                await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+                meter.Text = "读取  12345.6 MB/s     内存  12345 MB";
+                root.UpdateLayout();
+                double left = tools.TranslatePoint(new Point(tools.ActualWidth, 0), header).X;
+                double right = viewTools.TranslatePoint(new Point(), header).X;
+                Require(left < right && (!filename.IsVisible || left < (header.ActualWidth - filename.MaxWidth) / 2),
+                    "Overlapping toolbar at width " + width);
+            }
+            Width = originalWidth;
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            await Until(() => film.ScrollableWidth > 1000 && !resize.IsEnabled, "Filmstrip layout");
+            await ScrollFilmstrip(-120);
+            double step = film.HorizontalOffset;
+            Require(step > 0, "Wheel did not move the filmstrip");
+            await ScrollFilmstrip(-120, -120, 120, -60, -60);
+            Require(Math.Abs(film.HorizontalOffset - 3 * step) < 1, "Lost wheel steps during a burst");
+            await ScrollFilmstrip(120, -120);
+            Require(Math.Abs(film.HorizontalOffset - 3 * step) < 1, "Reversing the wheel caused drift");
+            await ScrollFilmstrip(-12000, 120);
+            Require(Math.Abs(film.HorizontalOffset - film.ScrollableWidth + step) < 1, "Reverse from right edge");
+            await ScrollFilmstrip(12000, -120);
+            Require(Math.Abs(film.HorizontalOffset - step) < 1 && index == 0, "Reverse from left edge");
+            film.ScrollToHorizontalOffset(4 * step);
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            await ScrollFilmstrip(120);
+            Require(Math.Abs(film.HorizontalOffset - 3 * step) < 1, "Wheel lost scrollbar position");
+            ScheduleResize();
+            await ScrollFilmstrip(120);
+            await Task.Delay(200);
+            Require(Math.Abs(film.HorizontalOffset - 2 * step) < 1, "Resize undid a manual scroll");
+            Move(1);
+            await Until(() => film.HorizontalOffset == 0, "Keyboard navigation should still center the selection");
+            Reset(new List<Photo>(), -1, false);
+            Console.WriteLine("Filmstrip wheel bursts, reversal, bounds and recentering passed.");
         }
 
         async Task CheckFullscreen()
@@ -156,7 +254,10 @@ namespace Luce
             Plan();
             Require(photos.Count(p => p.Preview != null) == 1 && Current.Preview != null, "Zero-radius cache");
             Rate(5);
-            ToggleStacks();
+            var button = tools.Children.OfType<Button>().Single(b => Equals(b.ToolTip, "按星级分组"));
+            Require(button.IsVisible && Equals(play.ToolTip, "播放或暂停照片  F5"), "Toolbar actions");
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Require(panelMode == PanelMode.Stacks, "Rating button did not open the stacks");
             await Until(() => grouping == null, "Group after pending rating");
             var stacks = fields.Children.OfType<Grid>().Select(row => (RatingStack)row.Tag).ToArray();
             Require(stacks.Sum(g => g.Count) == photos.Count && stacks[0].Paths.SequenceEqual(new[] { Current.FileName }),
@@ -465,10 +566,12 @@ namespace Luce
             Width = 480;
             Height = 360;
             await Until(() => !photoArea.IsVisible && panelScroll.ScrollableHeight > 0, "Compact settings layout");
+            Require(fields.Children.OfType<ToggleButton>().Single().IsChecked == false && !autoUpdate,
+                "Automatic updates must be opt-in");
             Require(panelHeader.IsVisible && tabButtons.All(t => t.IsVisible) &&
                 Math.Abs(stage.ActualWidth - details.ActualWidth) < 1, "Narrow window clipped the settings");
-            Require(fields.Children.OfType<Button>().Count() == 6, "Component and font credits");
-            for (int i = 0; i < 6; i++)
+            Require(fields.Children.OfType<Button>().Count() == 7, "Application, component and font credits");
+            for (int i = 0; i < 7; i++)
             {
                 var component = fields.Children.OfType<Button>().ElementAt(i);
                 component.BringIntoView();
@@ -493,7 +596,7 @@ namespace Luce
             await Until(() => !details.IsVisible && panelBody.Children.Count == 1, "Closing settings with active transitions");
             Require(drafts == null && readConnectionForm == null, "Closing settings retained the connection form");
             Fit();
-            Console.WriteLine("Settings, rapid page changes, responsive layout and all six license pages passed.");
+            Console.WriteLine("Settings, rapid page changes, responsive layout and all seven license pages passed.");
         }
 
         async Task CheckComparison()

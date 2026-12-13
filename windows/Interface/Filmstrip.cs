@@ -20,7 +20,8 @@ namespace Luce
         readonly Canvas track = new Canvas { Height = 53, Background = Brushes.Transparent };
         readonly Dictionary<int, FilmTile> cells = new Dictionary<int, FilmTile>();
         int pitch = 75;
-        bool showStrip = true;
+        double stripOffset;
+        bool showStrip = true, centerAfterResize;
         int FirstVisible { get { return film.IsVisible ? Math.Max(0, (int)(film.HorizontalOffset / pitch) - 1) : 0; } }
 
         int LastVisible
@@ -86,12 +87,14 @@ namespace Luce
             film.Content = track;
             film.ScrollChanged += delegate
             {
+                stripOffset = film.HorizontalOffset;
                 PaintStrip();
                 Plan();
             };
             film.PreviewMouseWheel += delegate (object s, MouseWheelEventArgs e)
             {
-                film.ScrollToHorizontalOffset(film.HorizontalOffset - e.Delta * 1.7);
+                centerAfterResize = false;
+                ScrollStripTo(stripOffset - e.Delta * 1.7);
                 e.Handled = true;
             };
         }
@@ -113,10 +116,17 @@ namespace Luce
             PaintStrip();
         }
 
+        void ScrollStripTo(double offset)
+        {
+            // WPF commits HorizontalOffset after layout. Accumulate wheel input between frames.
+            stripOffset = Math.Max(0, Math.Min(offset, track.Width - film.ActualWidth));
+            film.ScrollToHorizontalOffset(stripOffset);
+        }
+
         void CenterStrip()
         {
-            if (index >= 0 && film.IsVisible)
-                film.ScrollToHorizontalOffset(Math.Max(0, pitch * (index + 0.5) - film.ActualWidth / 2));
+            if (index >= 0 && film.IsVisible && film.ActualWidth > 0)
+                ScrollStripTo(pitch * (index + 0.5) - film.ActualWidth / 2);
         }
 
         FilmTile CreateTile(int target)

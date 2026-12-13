@@ -1,5 +1,16 @@
 # Luce · 验证记录 / Verification
 
+## 1.6.0 · 2026-12-13
+
+| 范围 | 本地结果 |
+| --- | --- |
+| 胶片带 | 150% 缩放下复现连续滚动丢步和缩略图加载后回弹。修复后通过快速正反滚动、半格输入、两端反向、与滚动条交替操作及方向键重新定位测试。 |
+| 布局 | 480 至 1420 之间的十种窗口宽度。顶栏星级分组、读数、文件名和窗口按钮未重叠。 |
+| 翻片 | 65 个内置样图副本，间隔 50 ms，五轮共 320 次切换。320 次已有预览。调度调用中位数 0.59 ms，P95 为 1.15 ms。每轮重置后句柄数均为 702，共跟踪 130 个旧预览，最终存活 0 个。 |
+| 更新 | 测试默认关闭、开关保存、取消和便携版替换。使用本地模拟发布检查真实签名的 EXE 和 MSI，拒绝签名被改、包被改及版本不匹配。公开仓库联网检查通过。 |
+
+The playback run measured dispatcher calls on repeated sample JPEGs, not input-to-display latency or memory use on a long RAW shoot. The installed MSI upgrade and other machines' display configurations were not tested in place.
+
 ## 1.5.1 · 2026-12-13
 
 已核对便携程序和安装包签名者、公开证书指纹、MSI 管理解包后的 EXE 与便携版哈希，以及签名版打开样图和退出。自签名证书未加入受信任根。系统报告证书链不受信任，实际安装、升级和卸载仍需设备验证。

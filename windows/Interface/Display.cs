@@ -19,7 +19,7 @@ namespace Luce
         readonly DispatcherTimer sampling = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         readonly DispatcherTimer detailDelay = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(370) };
         readonly Stopwatch elapsed = Stopwatch.StartNew();
-        readonly string directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Luce");
+        readonly string directory;
         GraphFrame graph;
         int channel;
         readonly string[] channels =
@@ -52,6 +52,7 @@ namespace Luce
                     int ahead, behind;
                     if (values.Length >= 6 && int.TryParse(values[3], out ahead) && int.TryParse(values[4], out behind))
                         cache.Policy = new PreloadPolicy(ahead, behind, values[5] == "1");
+                    autoUpdate = values.Length >= 7 && values[6] == "1";
                 }
             }
             catch (IOException)
@@ -62,18 +63,21 @@ namespace Luce
             }
         }
 
-        void SavePreferences()
+        bool SavePreferences()
         {
             try
             {
                 Directory.CreateDirectory(directory);
                 File.WriteAllLines(Path.Combine(directory, "display.txt"), new[] {
                     sourceSpace.ToString(), showGraph ? "1" : "0", channel.ToString(),
-                    cache.Policy.BeforeCount.ToString(), cache.Policy.AfterCount.ToString(), cache.Policy.Automatic ? "1" : "0" });
+                    cache.Policy.BeforeCount.ToString(), cache.Policy.AfterCount.ToString(), cache.Policy.Automatic ? "1" : "0",
+                    autoUpdate ? "1" : "0" });
+                return true;
             }
             catch (Exception)
             {
-                Notify("无法保存显示偏好");
+                Notify("无法保存偏好设置");
+                return false;
             }
         }
 

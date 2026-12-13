@@ -23,10 +23,14 @@ namespace Luce
             Place(product, name);
             Place(product, Label(version + "   /   Windows x64", 12, Dim)).HorizontalAlignment = HorizontalAlignment.Right;
             fields.Children.Add(product);
+            Switch("自动更新", null, ToggleUpdates).IsChecked = autoUpdate;
+            updateStatus = Caption(updateMessage);
+            Component("Luce · GPLv3", "© 2026 KyleFankx · 无担保，可按许可修改和分发", "GPL-3.0-only", "gpl",
+                "https://github.com/KyleFankx/Luce");
             Caption("JPG 星级写入照片元数据，RAW 使用同名 .xmp，其他格式使用完整文件名加 .xmp。旋转仅影响本次预览。");
 
             Section("开源组件");
-            Component("LibRaw 202611", "相机 RAW 解码", "CDDL 1.0", "raw-license",
+            Component("LibRaw 202611", "相机 RAW 解码", "LGPL 2.1", "raw-license",
                 "https://github.com/LibRaw/LibRaw/tree/c0775147f3f6b8f5d92b62daec04f195c227740b");
             Component("libjpeg-turbo 3.2.1", "JPEG 压缩", "IJG / BSD", "credits",
                 "https://github.com/libjpeg-turbo/libjpeg-turbo");

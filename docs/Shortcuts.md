@@ -21,7 +21,7 @@
 | I · T | 照片信息 / 胶片带 | Information / filmstrip |
 | F11 · Esc | 全屏 / 退出全屏 | Toggle / exit full screen |
 | H · R | 本机收藏 / 向左旋转预览 | Favorite / rotate preview left |
-| F5 | 播放或暂停 | Play / pause slideshow |
+| F5 | 播放或暂停照片 | Play / pause slideshow |
 | Ctrl+S · A | 压缩导出 / AI 审片面板 | Export JPEG / AI review panel |
 | Ctrl+C · Ctrl+E | 复制照片 / 在文件夹中显示 | Copy file / reveal in Explorer |
 | Ctrl+P · Delete | 打印 / 确认后移到回收站 | Print / confirm recycling |

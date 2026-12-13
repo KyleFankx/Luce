@@ -54,7 +54,7 @@ namespace Luce
         void ClearFields()
         {
             CancelStacks();
-            displayStatus = cacheStatus = progressText = null;
+            displayStatus = cacheStatus = progressText = updateStatus = null;
             graphSwitch = hdrSwitch = null;
             channelButtons = null;
             fields.Children.Clear();

@@ -25,6 +25,7 @@ $raw = Get-ChildItem .\fixtures -File | Where-Object Extension -in '.nef','.nrw'
 | `windows/Interface` | Window, commands, panels, filmstrip, zoom, comparison and preferences. UI state changes on the WPF dispatcher. |
 | `windows/Library` | File enumeration, session model, serialized rating writes and stack snapshots. |
 | `windows/Imaging` | Decode queue, camera previews, RAW C API, ICC, histogram, HDR gain maps and JPEG encode. |
+| `windows/Updates` | Stable release resolution, signed package verification and application on normal exit. |
 | `windows/Review` | Optional API clients, encrypted provider configuration and response parsing. |
 | `windows/Native` · `Profiles` · `fonts` · `Notices` | Pinned binaries, profiles, fonts and licenses. See [third-party notices](../THIRD_PARTY.md). |
 | `packaging` | Asset checks, source allowlist, WiX package and LibRaw build flags. |
@@ -32,14 +33,14 @@ $raw = Get-ChildItem .\fixtures -File | Where-Object Extension -in '.nef','.nrw'
 
 ## Signing
 
-Only private release builds use the local key. The default build and GitHub Actions stay unsigned. Use the Windows SDK x64 SignTool and Windows PowerShell on the signing computer.
+Only maintainer builds use the local key. The default build and GitHub Actions stay unsigned. Use the Windows SDK x64 SignTool and Windows PowerShell on the signing computer.
 
 ```powershell
 .\windows\Build.ps1 -Out dist\SelfSigned\Luce.exe
 .\packaging\Package.ps1 -CertificateThumbprint F221ECF3CE2C2DD1CF47DDEEEEAB9EA0269ED4E9
 ```
 
-The thumbprint selects the certificate in the current user's personal store. SignTool signs with SHA-256. Packaging signs the EXE before including it in the MSI, then signs the MSI and computes the checksums. Publish only the four files under `dist\SelfSigned`. Never upload a private key. This certificate expires on 2029-12-13 and these test signatures have no trusted timestamp.
+The thumbprint selects the certificate in the current user's personal store. SignTool signs with SHA-256. Packaging signs the EXE before including it in the MSI, then signs the MSI and computes the checksums. Attach all five files in `dist\SelfSigned` plus corresponding source archives to the release. Never upload a private key. This certificate expires on 2029-12-13 and these test signatures have no trusted timestamp.
 
 **KyleFankx · Luce.cer · SHA-256**
 
@@ -55,4 +56,15 @@ finally { $sha.Dispose() }
 ```
 
 ## Release
-Change [VERSION](../VERSION) once for the assembly, manifest and installer. Update [CHANGELOG](../CHANGELOG.md) and version-specific documentation. The workflow builds on main, pull requests and manual runs. Verify artifacts and checksums before tagging the tested commit. Publish the EXE, MSI and matching checksum file as one set. The repository and its releases are private. The workflow never publishes automatically.
+Change [VERSION](../VERSION) once for the assembly, manifest and installer. Update [CHANGELOG](../CHANGELOG.md) and version-specific documentation. The workflow builds on main, pull requests and manual runs. Verify artifacts and checksums before tagging the tested commit. The workflow never publishes automatically.
+
+## Updates and signed package checks
+
+Use the `vMAJOR.MINOR.PATCH` tag from VERSION on both repositories. The client follows the latest stable release on [Luce-Releases](https://github.com/KyleFankx/Luce-Releases/releases/latest). Publish the signed packages, `Luce-update.p7m` and matching source together. The CMS content binds the tag, EXE SHA-256 and MSI SHA-256 in that order, separated by LF. The client pins the signing certificate. A new key requires an explicit client migration. Forks should change the feed and pin before enabling their own update channel.
+
+```powershell
+.\windows\Build.ps1 -Out .build\UpdateChecks.exe -Harness tests\UpdateChecks.cs
+.\.build\UpdateChecks.exe dist\SelfSigned
+```
+
+A portable copy needs a writable directory. It keeps the preceding EXE beside it with a `.previous` suffix. The installed copy in the per-user Programs directory uses Windows Installer with no forced restart. If a download has not finished on exit, the next launch checks again.

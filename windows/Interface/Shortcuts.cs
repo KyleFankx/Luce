@@ -70,7 +70,7 @@ namespace Luce
             Bind("print", "打印", "Ctrl+P", Print);
             Bind("reveal", "在文件夹中显示", "Ctrl+E", Reveal);
             Bind("delete", "移到回收站", "Delete", Recycle);
-            Bind("slide", "播放或暂停幻灯片", "F5", SlideShow);
+            Bind("slide", "播放或暂停照片", "F5", SlideShow);
             Bind("first", "第一张", "Home", delegate
             {
                 Stop();

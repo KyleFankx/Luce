@@ -42,7 +42,19 @@ try {
     $files = @($exe.FullName, $msi)
     if ($CertificateThumbprint) {
         Set-LuceSignature $msi
-        $files += $publicCert
+        # Sign the exact version and both final file hashes in one small update manifest.
+        Add-Type -AssemblyName System.Security
+        $manifest = @("v$version", (Get-FileHash $exe.FullName).Hash, (Get-FileHash $msi).Hash) -join [char]10
+        $content = [Security.Cryptography.Pkcs.ContentInfo]::new([Text.Encoding]::ASCII.GetBytes($manifest))
+        $signed = [Security.Cryptography.Pkcs.SignedCms]::new($content)
+        $signer = [Security.Cryptography.Pkcs.CmsSigner]::new($cert)
+        $signer.IncludeOption = 'EndCertOnly'
+        $signer.DigestAlgorithm = [Security.Cryptography.Oid]::new('2.16.840.1.101.3.4.2.1')
+        $signed.ComputeSignature($signer)
+        $signed.CheckSignature($true)
+        $update = "$output\Luce-update.p7m"
+        [IO.File]::WriteAllBytes((Join-Path $PWD $update), $signed.Encode())
+        $files += @($publicCert, $update)
     }
     $files | ForEach-Object {
         $file = Get-FileHash -LiteralPath $_

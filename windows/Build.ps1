@@ -34,6 +34,7 @@ try {
 } finally { $writer.Close() }
 $resources = @(
     "/resource:$bundle,$name.g.resources"
+    '/resource:LICENSE,gpl'
     '/resource:windows\fonts\harmony-LICENSE.txt,harmony'
     '/resource:windows\fonts\inter-LICENSE.txt,inter'
     '/resource:windows\Assets\cover.jpg,cover'
