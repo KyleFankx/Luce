@@ -111,7 +111,7 @@ namespace Luce
                 AddPane(target);
             }
 
-            ResetZoomSession();
+            StopZoom();
             foreach (var pane in panes)
             {
                 pane.Ratio = 1;
@@ -186,19 +186,6 @@ namespace Luce
         {
             if (pane.Index != index)
                 Select(pane.Index, true);
-        }
-
-        void MovePane(int step)
-        {
-            int next = index + step;
-            while (panes.Any(p => p.Index == next))
-                next += step;
-            if (next < 0 || next >= photos.Count || busy) return;
-            var active = ActivePane;
-            active.Index = next;
-            active.Ratio = 1;
-            active.Offset = new Vector();
-            Select(next, true);
         }
 
         // Only the image moves, inside its own clipped viewport. Controls never slide over a neighbour.

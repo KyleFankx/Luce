@@ -5,6 +5,7 @@
 | 按键 · Key | 操作 | Command |
 | --- | --- | --- |
 | ← / → · Page Up / Down | 上一张 / 下一张 | Previous / next |
+| Esc | 停止排队翻片，保留当前照片 | Cancel queued steps and keep the current photo |
 | Home / End | 第一张 / 最后一张 | First / last |
 | Ctrl+O · Ctrl+Shift+O | 打开照片 / 文件夹 | Open files / folders |
 | Ctrl+A · Ctrl+Shift+A | 追加照片 / 文件夹 | Append files / folders |
@@ -17,7 +18,7 @@
 | Ctrl+0 · Ctrl+1 | 适应窗口 / 实际大小 | Fit / 100% |
 | + / − | 放大 / 缩小 | Zoom in / out |
 | G · Shift+G | 显隐直方图 / 切换通道 | Histogram visibility / channel |
-| Ctrl+R · Ctrl+H | RAW 解码 / HDR 预览 | Develop RAW / HDR preview |
+| Ctrl+R · Ctrl+H | 切换 RAW 与机内预览 / HDR 预览 | Toggle RAW and camera preview / HDR preview |
 | I · T | 照片信息 / 胶片带 | Information / filmstrip |
 | F11 · Esc | 全屏 / 退出全屏 | Toggle / exit full screen |
 | H · R | 本机收藏 / 向左旋转预览 | Favorite / rotate preview left |

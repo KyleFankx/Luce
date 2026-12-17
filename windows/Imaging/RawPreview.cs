@@ -259,7 +259,7 @@ namespace Luce
         {
             switch (Path.GetExtension(path).ToLowerInvariant())
             {
-                case ".nef": case ".nrw": case ".arw": case ".cr2": case ".cr3": case ".raf": return true;
+                case ".nef": case ".nrw": case ".arw": case ".cr2": case ".cr3": case ".raf": case ".dng": return true;
                 default: return false;
             }
         }

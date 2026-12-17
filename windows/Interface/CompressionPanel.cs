@@ -11,7 +11,7 @@ namespace Luce
 {
     partial class Viewer
     {
-        bool compressing, closeAfterExport;
+        bool compressing;
         System.Threading.CancellationTokenSource exporting;
         static string BytesText(long length)
         {
@@ -20,7 +20,7 @@ namespace Luce
 
         static Compressed EncodeJpeg(Photo item, int quality, long limit, bool precise)
         {
-            if (!Rating.IsJpeg(item.FileName))
+            if (item.IsCamera || !Rating.IsJpeg(item.FileName))
                 throw new InvalidOperationException("仅支持 JPG 照片。");
             var source = Decoder.Load(item.FileName, 0);
             if (source.Data.ColorName.Contains("失败"))
@@ -30,7 +30,7 @@ namespace Luce
 
         void Compress()
         {
-            if (Current == null || busy) return;
+            if (!RequireLocalPhoto() || busy) return;
             if (exporting != null)
             {
                 OpenPanel(PanelMode.Compress, 348);
@@ -52,7 +52,7 @@ namespace Luce
             OpenPanel(PanelMode.Compress, 348);
             PanelHeading("压缩导出");
             var item = Current;
-            var jpgs = photos.Where(p => Rating.IsJpeg(p.FileName)).ToArray();
+            var jpgs = photos.Where(p => !p.IsCamera && Rating.IsJpeg(p.FileName)).ToArray();
             bool single = Rating.IsJpeg(item.FileName);
             if (jpgs.Length == 0)
             {
@@ -213,12 +213,7 @@ namespace Luce
                 exporting = null;
             }
 
-            if (closeAfterExport)
-            {
-                closeAfterExport = false;
-                Close();
-                return;
-            }
+            if (ResumeClose()) return;
 
             string summary = "已导出 " + saved + " / " + list.Length + " 张";
             if (error != null || list.Length > 1)

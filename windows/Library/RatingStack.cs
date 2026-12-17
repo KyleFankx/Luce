@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
 
@@ -28,8 +29,9 @@ namespace Luce
             }
         }
 
-        public static RatingStack[] Collect(Entry[] items, CancellationToken token)
+        public static RatingStack[] Collect(Entry[] items, CancellationToken token, Func<string, int> readStars = null)
         {
+            if (readStars == null) readStars = PhotoData.ReadStars;
             var groups = Enumerable.Range(0, 6).Select(i => new RatingStack()).ToArray();
             var seen = new HashSet<string>(PhotoLibrary.Paths);
             foreach (var entry in items)
@@ -38,11 +40,14 @@ namespace Luce
                 string path = entry.Item.FileName;
                 if (!seen.Add(path) || !File.Exists(path)) continue;
                 int stars;
-                try { stars = entry.Stars ?? PhotoData.ReadStars(path); }
+                try { stars = entry.Stars ?? readStars(path); }
                 catch (IOException) { continue; }
                 catch (UnauthorizedAccessException) { continue; }
                 catch (NotSupportedException) { continue; }
                 catch (FormatException) { continue; }
+                catch (COMException) { continue; }
+                catch (InvalidDataException) { continue; }
+                catch (ArgumentException) { continue; }
                 var group = groups[stars];
                 group.Paths.Add(path);
                 group.Count++;

@@ -135,7 +135,7 @@ namespace Luce
             Revision = photo.Revision;
         }
 
-        public bool CanApply { get { return Result != null && Item.Revision == Revision && Existing == 0 && Item.Stars == 0; } }
+        public bool CanApply { get { return Result != null && Item.Revision == Revision && Existing == 0 && Item.Unrated; } }
 
         public bool Unchanged()
         {
@@ -150,7 +150,7 @@ namespace Luce
             if (!Rating.IsJpeg(path))
                 SidecarModified = File.GetLastWriteTimeUtc(Rating.Sidecar(path));
             var loaded = Decoder.Load(path, 1536, null, true);
-            Existing = loaded.Data.Stars;
+            Existing = loaded.Data.Rejected ? -1 : loaded.Data.Stars;
             if (!Unchanged())
                 throw new IOException("照片已更改");
             // Re-encode only RGB pixels. Neither camera metadata nor file names enter the request.
@@ -245,8 +245,12 @@ namespace Luce
                 var envelope = ObjectOf(json.DeserializeObject(response));
                 var choice = ObjectOf(((object[])envelope["choices"])[0]);
                 string text = ((string)ObjectOf(choice["message"])["content"]).Trim();
-                if (text.StartsWith("```") && text.EndsWith("```"))
-                    text = text.Substring(text.IndexOf('\n') + 1, text.Length - text.IndexOf('\n') - 4).Trim();
+                if (text.Length >= 6 && text.StartsWith("```") && text.EndsWith("```"))
+                {
+                    text = text.Substring(3, text.Length - 6).Trim();
+                    if (text.StartsWith("json", StringComparison.OrdinalIgnoreCase))
+                        text = text.Substring(4).TrimStart();
+                }
                 var items = (object[])json.DeserializeObject(text);
                 if (items.Length != count)
                     throw new FormatException();

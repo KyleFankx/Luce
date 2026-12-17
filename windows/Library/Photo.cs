@@ -12,23 +12,37 @@ namespace Luce
         public const string Raw = ".nef .nrw .cr2 .cr3 .arw .raf .rw2 .orf .dng .pef .srw .raw";
         public const string Types = ".jpg .jpeg .jfif .jpe .png .bmp .webp .tif .tiff .gif .heic .heif .avif " + Raw;
         public readonly string FileName;
+        public readonly string Key;
+        readonly Func<byte[]> readCamera;
+        public bool IsCamera { get { return readCamera != null; } }
+        public string LocalPath { get { return IsCamera ? null : FileName; } }
+        public byte[] CameraBytes()
+        {
+            if (!IsCamera) return null;
+            var bytes = readCamera();
+            if (bytes == null || bytes.Length == 0) throw new EndOfStreamException("相机传输中断");
+            return bytes;
+        }
         public readonly string Name;
         public readonly string Folder;
         public int Stars { get; private set; }
         public int Revision { get; private set; }
 
         int savedStars;
-        long savedBytes;
+        // The temporary RAW comparison can have different metadata. Ratings belong to the file.
+        public bool Rejected { get { return savedStars == -1; } }
+        public bool Unrated { get { return Stars == 0 && savedStars == 0; } }
+        public long FileBytes;
+        public long LastFrameBytes { get; private set; }
         public int Turns;
         PhotoData metadata;
         public Loaded Inspection;
-        public BitmapSource DisplayImage(BitmapSource detail)
-        {
-            return Inspection != null ? Inspection.Image : detail ?? Preview ?? Thumb;
-        }
+        public bool EmbeddedFallback { get { return metadata != null && metadata.Embedded; } }
+        public BitmapSource DisplayImage { get { return Inspection == null ? Original : Inspection.Image; } }
         public PhotoData Data { get { return Inspection == null ? metadata : Inspection.Data; } }
-        public BitmapSource Preview, Thumb;
+        public BitmapSource Original, Thumb;
         public bool Broken, ThumbFailed, OriginalThumb;
+        public bool LoadFinished { get { return Original != null || Broken; } }
         // EXIF orientation is already applied by PhotoData. Turns belongs to this viewing session.
         public Size DisplaySize
         {
@@ -40,9 +54,11 @@ namespace Luce
         }
 
         public int[] Bins;
-        public bool ExactBins, ScanFailed;
-        public Photo(string path, string folder = null)
+        public bool ScanFailed;
+        public Photo(string path, string folder = null, string key = null, Func<byte[]> readCamera = null)
         {
+            Key = key ?? path;
+            this.readCamera = readCamera;
             FileName = path;
             Name = Path.GetFileName(path);
             Folder = folder ?? Path.GetDirectoryName(path);
@@ -63,36 +79,41 @@ namespace Luce
         public void ConfirmRating(int stars, long bytes)
         {
             savedStars = stars;
-            savedBytes = bytes;
+            FileBytes = bytes;
             if (metadata != null)
             {
-                metadata.Stars = stars;
+                metadata.SetScore(stars);
                 metadata.Bytes = bytes;
             }
         }
 
         public void RestoreRating()
         {
-            Stars = savedStars;
+            Stars = Math.Max(0, savedStars);
         }
 
-        public void ReleasePreview()
+        public void ReleaseOriginal()
         {
-            Preview = null;
+            if (Original != null) LastFrameBytes = OriginalMemory.Bytes(Original);
+            Original = null;
             Bins = null;
-            ExactBins = ScanFailed = false;
+            ScanFailed = false;
         }
 
         public void Apply(PhotoData data)
         {
             metadata = data;
             if (Revision == 0)
-                Stars = savedStars = data.Stars;
+            {
+                FileBytes = data.Bytes;
+                Stars = data.Stars;
+                savedStars = data.Rejected ? -1 : Stars;
+            }
             else
             {
-                data.Stars = savedStars;
-                if (savedBytes > 0)
-                    data.Bytes = savedBytes;
+                data.SetScore(savedStars);
+                if (FileBytes > 0)
+                    data.Bytes = FileBytes;
             }
         }
     }
@@ -102,9 +123,18 @@ namespace Luce
         public int Width, Height, Orientation, Stars;
         public long Bytes;
         public string Camera, Date, Lens, Exposure;
-        public bool Embedded, Sensor;
+        // True only when the decoded samples have not passed through an ICC transform.
+        public bool SourcePixels;
+        public bool Rejected, Embedded, Sensor;
         public int ExifColor;
         public string ColorName;
+
+        public void SetScore(int score)
+        {
+            Rejected = score == -1;
+            Stars = Math.Max(0, score);
+        }
+
         public bool Swapped { get { return Orientation >= 5 && Orientation <= 8; } }
 
         public int W { get { return Swapped ? Height : Width; } }
@@ -156,8 +186,10 @@ namespace Luce
 
         static int Score(BitmapMetadata m, string ifd)
         {
-            int score = Number(Tag(m, "/xmp/xmp:Rating"), -1);
-            if (score < 0) score = Number(Tag(m, ifd + "{ushort=18246}"), -1);
+            // An explicit XMP rejection overrides older EXIF ratings.
+            int score = Number(Tag(m, "/xmp/xmp:Rating"), -2);
+            if (score >= -1) return Math.Min(5, score);
+            score = Number(Tag(m, ifd + "{ushort=18246}"), -1);
             if (score < 0)
                 score = Rating.FromPercent(Number(Tag(m, ifd + "{ushort=18249}") ?? Tag(m, "/xmp/MicrosoftPhoto:Rating"), 0));
             return Math.Min(5, score);
@@ -166,14 +198,14 @@ namespace Luce
         // Files outside the preload window may never have been decoded in this session.
         internal static int ReadStars(string path)
         {
-            if (Photo.IsRaw(path)) return Rating.ReadSidecar(path, 0);
-            int sidecar = Rating.ReadSidecar(path, -1);
-            if (sidecar >= 0) return sidecar;
+            if (Photo.IsRaw(path)) return Math.Max(0, Rating.ReadSidecar(path, 0));
+            int sidecar = Rating.ReadSidecar(path, -2);
+            if (sidecar >= -1) return Math.Max(0, sidecar);
             using (var input = new PhotoStream(path))
             {
                 var frame = BitmapFrame.Create(input, BitmapCreateOptions.DelayCreation | BitmapCreateOptions.IgnoreColorProfile,
                     BitmapCacheOption.None);
-                return Score(frame.Metadata as BitmapMetadata, frame.Decoder is JpegBitmapDecoder ? "/app1/ifd/" : "/ifd/");
+                return Math.Max(0, Score(frame.Metadata as BitmapMetadata, frame.Decoder is JpegBitmapDecoder ? "/app1/ifd/" : "/ifd/"));
             }
         }
 
@@ -200,7 +232,8 @@ namespace Luce
             data.ExifColor = Number(exif(40961), 0);
             if (data.ExifColor == 65535 && Convert.ToString(Tag(m, ifd + "exif/{ushort=40965}/{ushort=1}")) == "R03")
                 data.ExifColor = 2;
-            data.Stars = Rating.ReadSidecar(path, Score(m, ifd));
+            int score = Score(m, ifd);
+            data.SetScore(path == null ? score : Rating.ReadSidecar(path, score));
             data.Camera = MetadataText(Tag(m, ifd + "{ushort=272}"));
             data.Lens = MetadataText(exif(42036));
             data.Date = MetadataText(exif(36867) ?? Tag(m, ifd + "{ushort=306}"));

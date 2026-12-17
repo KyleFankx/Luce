@@ -47,7 +47,7 @@ namespace Luce
                 return;
             }
 
-            ShowReview();
+            if (Current == null || RequireLocalPhoto()) ShowReview();
         }
 
         void UpdateReviewSelection()
@@ -163,6 +163,11 @@ namespace Luce
                 return;
             }
 
+            if (Current.IsCamera)
+            {
+                Caption("相机直连仅供查看，请换用读卡器审片。");
+                return;
+            }
             Option(Provider.Names[connections.Active] + "    " + provider.Model, "settings-2", ConfigureAI).Background = Subtle;
             try
             {
@@ -216,7 +221,8 @@ namespace Luce
 
         async void StartReview(Candidate[] batch)
         {
-            if (busy || exiting || reviewing != null || batch.Length == 0) return;
+            if (busy || exiting || reviewing != null || batch.Length == 0 || !SelectionReady()) return;
+            if (batch.Any(c => c.Item.IsCamera)) { Notify("所选范围包含直连相机照片，请换用读卡器审片"); return; }
             var source = new CancellationTokenSource();
             reviewing = source;
             var provider = connections.List[connections.Active];
@@ -287,10 +293,11 @@ namespace Luce
 
         async void ApplyReviews(Candidate[] candidates)
         {
-            if (busy || exiting || candidates.Length == 0) return;
+            if (busy || exiting || candidates.Length == 0 || !SelectionReady()) return;
             string question = "将为 " + candidates.Length + " 张未评分照片写入建议星级。JPG 写入文件，RAW 写入 XMP。继续吗？";
             if (MessageBox.Show(this, question, "Luce", MessageBoxButton.YesNo,
                 MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            if (!SelectionReady()) return;
             busy = true;
             CancelOpen();
             int saved = 0;
@@ -308,8 +315,10 @@ namespace Luce
             finally
             {
                 busy = false;
+                ResumeClose();
             }
 
+            if (exiting || closeRequested) return;
             RefreshRating();
             PaintStrip();
             if (panelMode == PanelMode.Review)

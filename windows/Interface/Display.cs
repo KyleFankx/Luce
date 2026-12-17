@@ -17,7 +17,6 @@ namespace Luce
         readonly Image chart = new Image();
         readonly TextBlock meter = Label("", 12, Dim);
         readonly DispatcherTimer sampling = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        readonly DispatcherTimer detailDelay = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(370) };
         readonly Stopwatch elapsed = Stopwatch.StartNew();
         readonly string directory;
         GraphFrame graph;
@@ -32,7 +31,7 @@ namespace Luce
         CancellationTokenSource scan;
         Photo scanning;
         long lastBytes;
-        bool showGraph = true, settled;
+        bool showGraph = true;
         int sourceSpace;
         TextBlock displayStatus, cacheStatus;
         void ReadPreferences()
@@ -51,7 +50,13 @@ namespace Luce
                         channel = code;
                     int ahead, behind;
                     if (values.Length >= 6 && int.TryParse(values[3], out ahead) && int.TryParse(values[4], out behind))
-                        cache.Policy = new PreloadPolicy(ahead, behind, values[5] == "1");
+                    {
+                        int left, right;
+                        bool saved = values.Length >= 9;
+                        cache.Policy = new PreloadPolicy(ahead, behind, values[5] == "1",
+                            saved && int.TryParse(values[7], out left) ? left : ahead,
+                            saved && int.TryParse(values[8], out right) ? right : behind);
+                    }
                     autoUpdate = values.Length >= 7 && values[6] == "1";
                 }
             }
@@ -71,7 +76,7 @@ namespace Luce
                 File.WriteAllLines(Path.Combine(directory, "display.txt"), new[] {
                     sourceSpace.ToString(), showGraph ? "1" : "0", channel.ToString(),
                     cache.Policy.BeforeCount.ToString(), cache.Policy.AfterCount.ToString(), cache.Policy.Automatic ? "1" : "0",
-                    autoUpdate ? "1" : "0" });
+                    autoUpdate ? "1" : "0", cache.Policy.RenderBefore.ToString(), cache.Policy.RenderAfter.ToString() });
                 return true;
             }
             catch (Exception)
@@ -91,24 +96,20 @@ namespace Luce
 
         void SetupMonitoring()
         {
-            releaseDetail.Tick += delegate
-            {
-                releaseDetail.Stop();
-                keepDetail = false;
-                Plan();
-            };
-            detailDelay.Tick += delegate
-            {
-                detailDelay.Stop();
-                settled = true;
-                Plan();
-                ScanNext();
-            };
+            bool moved = false;
+            int ticks = 0;
+            LocationChanged += delegate { moved = true; };
             sampling.Tick += delegate
             {
                 Sample();
                 CheckRenderer();
-                CheckDisplay();
+                // Coalesce moves, but also notice a profile replaced on a stationary display.
+                if (moved || ++ticks >= 10)
+                {
+                    moved = false;
+                    ticks = 0;
+                    CheckDisplay();
+                }
             };
             Loaded += delegate
             {
@@ -121,16 +122,15 @@ namespace Luce
             {
                 exiting = true;
                 CancelOpen();
+                CancelNavigation();
                 sampling.Stop();
-                detailDelay.Stop();
                 resize.Stop();
-                ResetZoomSession();
+                StopZoom();
                 slide.Stop();
                 toast.Stop();
                 ResetReview();
                 CancelStacks();
                 cache.Clear();
-                settled = false;
                 CancelScan();
                 ClearPanes();
                 SetGraph(graph, null);
@@ -148,8 +148,8 @@ namespace Luce
             readout = speed.ToString("0.0") + " MB/s";
             memory = Math.Round(Environment.WorkingSet / 1000000.0) + " MB";
             UpdateMeter();
-            string status = "预加载    " + PreloadText;
-            meter.ToolTip = "本程序读取的照片数据（含系统缓存）与工作集内存\n" + status;
+            cache.CheckMemory();
+            meter.ToolTip = "本程序读取的照片数据（含系统缓存）与工作集内存\n" + PreloadText;
             UpdatePreloadStatus();
         }
 
@@ -187,26 +187,29 @@ namespace Luce
 
         async void ScanNext()
         {
-            if ((!showGraph && !hdr) || !settled || scanning != null || exiting || Current == null) return;
+            if ((!showGraph && !hdr) || scanning != null || exiting || Current == null) return;
             var targets = Comparing ? panes.Select(p => photos[p.Index]).ToArray() : new[] { Current };
-            var item = targets.FirstOrDefault(p => p.Preview != null && hdr && !hdrPhotos.ContainsKey(p));
+            var item = Pending != null && Pending.Original != null && NeedsHdr(Pending) ? Pending :
+                targets.FirstOrDefault(p => p.Original != null && NeedsHdr(p));
             bool checkHdr = item != null;
             if (!checkHdr && showGraph)
-                item = targets.FirstOrDefault(p => p.Preview != null && p.Inspection == null && !p.ExactBins && !p.ScanFailed &&
-                    HdrFor(p) == null && !cache.LoadingOriginal(p));
+                item = targets.FirstOrDefault(p => p.Original != null && p.Inspection == null && p.Bins == null && !p.ScanFailed &&
+                    HdrFor(p) == null);
             if (item == null) return;
+            var original = item.Original;
+            var colors = cache.Colors;
+            var bytes = cache.Buffered(item);
             scanning = item;
             var pending = scan = new CancellationTokenSource();
             try
             {
                 if (checkHdr)
                 {
-                    var colors = cache.Colors;
-                    var gain = await Task.Run(() => GainMap.Read(item, colors, pending.Token));
-                    if (!pending.IsCancellationRequested && item.Preview != null && hdr && colors == cache.Colors)
+                    var gain = await Task.Run(() => GainMap.Read(item, colors, pending.Token, bytes));
+                    if (!pending.IsCancellationRequested && item.Original != null && hdr && colors == cache.Colors)
                     {
                         hdrPhotos[item] = gain;
-                        if (gain != null)
+                        if (gain != null && item != Pending)
                         {
                             Plan();
                             RefreshImage();
@@ -216,15 +219,16 @@ namespace Luce
                     return;
                 }
 
-                bool sensor = item.Data != null && item.Data.Sensor;
-                var bins = await Task.Run(() => sensor
-                    ? RawDecoder.Load(item.FileName, 256, cache.Colors, false, true, null).Bins
-                    : Histogram.ReadFull(item.FileName, pending.Token));
-                if (!pending.IsCancellationRequested && item.Preview != null)
+                var data = item.Data;
+                var bins = await Task.Run(() =>
                 {
-                    item.Bins = bins;
-                    item.ExactBins = true;
-                }
+                    // Rotations preserve the histogram. Display-profile conversions do not.
+                    if (data.SourcePixels) return Histogram.Measure(original, pending.Token);
+                    var input = bytes ?? item.CameraBytes();
+                    return data.Sensor ? RawDecoder.Load(item.LocalPath, 256, colors, false, true, null, input).Bins
+                        : Histogram.ReadFull(item.FileName, pending.Token, input);
+                }, pending.Token);
+                if (!pending.IsCancellationRequested && item.Original == original) item.Bins = bins;
             }
             catch (OperationCanceledException)
             {
@@ -244,7 +248,9 @@ namespace Luce
                 scan = null;
                 scanning = null;
                 pending.Dispose();
-                if (!exiting)
+                if (!exiting && item == Pending && checkHdr && hdrPhotos.ContainsKey(item))
+                    Present(pendingIndex, pendingPane);
+                else if (!exiting)
                     UpdateGraph();
             }
         }

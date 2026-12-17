@@ -1,0 +1,267 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+
+namespace Luce
+{
+    // Offline checks. No camera, user library or remote provider is required.
+    static class Test
+    {
+        [STAThread]
+        static int Main(string[] args)
+        {
+            var app = new Application();
+            int result = 1;
+            app.Startup += async delegate
+            {
+                try
+                {
+                    CheckBudget();
+                    CheckMetadata();
+                    CheckSidecar();
+                    CheckGrouping();
+                    CheckDngPreview();
+                    CheckColor();
+                    if (args.Length > 0) CheckPortrait(args[0]);
+                    await CheckReaders();
+                    result = 0;
+                }
+                catch (Exception error) { Console.Error.WriteLine(error); }
+                finally { app.Shutdown(); }
+            };
+            app.Run();
+            return result;
+        }
+
+        static void Require(bool ok, string message)
+        {
+            if (!ok) throw new InvalidOperationException(message);
+        }
+
+        static void CheckBudget()
+        {
+            var batch = Enumerable.Range(0, 25).Select(i => new Photo("frame.jpg")).ToList();
+            batch[0].Apply(new PhotoData { Width = 2172, Height = 724 });
+            batch[1].Apply(new PhotoData { Width = 8256, Height = 5504 });
+            long budget = 512L << 20;
+            Require(OriginalMemory.Trim(batch, 1, new List<Photo>(), ref budget) && batch.Count == 3,
+                "Small current image underestimated its unmeasured neighbours");
+            var preview = BitmapSource.Create(2, 1, 96, 96, PixelFormats.Rgb24, null, new byte[6], 6);
+            var current = new Photo("test.nef") { Original = preview, Inspection = new Loaded { Image = preview } };
+            budget = 16;
+            OriginalMemory.Trim(new List<Photo> { current }, 1, new List<Photo>(), ref budget);
+            Require(budget == 0, "Inspection memory missing");
+            var deep = new Photo("deep.tif");
+            deep.Apply(new PhotoData { Width = 4, Height = 4 });
+            deep.Original = BitmapSource.Create(4, 4, 96, 96, PixelFormats.Rgba64, null, new byte[128], 32);
+            deep.ReleaseOriginal();
+            budget = 16 + 64;
+            var retry = new List<Photo> { current, deep };
+            Require(OriginalMemory.Trim(retry, 1, new List<Photo>(), ref budget) && retry.Count == 1,
+                "Eviction lost measured high-bit-depth cost");
+            Console.WriteLine("Mixed dimensions, high-bit-depth eviction and RAW inspection budget passed.");
+        }
+
+        static void CheckMetadata()
+        {
+            try
+            {
+                XmpDocument.Parse(System.Text.Encoding.UTF8.GetBytes("<!DOCTYPE test><test/>"));
+                throw new Exception("Unexpected DTD acceptance");
+            }
+            catch (System.Xml.XmlException) { }
+            var json = new System.Web.Script.Serialization.JavaScriptSerializer();
+            string valid = @"[{""id"":1,""stars"":4,""pick"":true,""reason"":""ok""}]";
+            foreach (var text in new[] { valid, "```json" + valid + "```", "```JSON\n" + valid + "\n```" })
+            {
+                string response = json.Serialize(new { choices = new[] { new { message = new { content = text } } } });
+                Require(ReviewClient.Parse(response, 1).Single().Stars == 4, "Response framing");
+                try { ReviewClient.Parse(response, 2); throw new Exception("Wrong review count accepted"); }
+                catch (InvalidDataException) { }
+            }
+            var m = new BitmapMetadata("jpg");
+            m.SetQuery("/app1/ifd/{ushort=18246}", (ushort)5);
+            m.SetQuery("/xmp/xmp:Rating", "-1");
+            var image = BitmapSource.Create(8, 8, 96, 96, PixelFormats.Bgr24, null, new byte[192], 24);
+            var jpeg = new JpegBitmapEncoder();
+            jpeg.Frames.Add(BitmapFrame.Create(image, null, m, null));
+            using (var stream = new MemoryStream())
+            {
+                jpeg.Save(stream);
+                var data = Decoder.Load("reject.jpg", 0, bytes: stream.ToArray(), camera: true).Data;
+                Require(data.Stars == 0 && data.Rejected, "Rejected XMP fell back to the previous EXIF rating");
+            }
+            Console.WriteLine("Restricted XMP, rejection precedence and strict review responses passed.");
+        }
+
+        static void CheckSidecar()
+        {
+            var raw = Path.GetFullPath(Path.Combine(".build", Guid.NewGuid().ToString("N") + ".nef"));
+            var sidecar = Rating.Sidecar(raw);
+            const string header = "<rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#' xmlns:xmp='http://ns.adobe.com/xap/1.0/'>";
+            const string other = "<rdf:Description rdf:about='other' xmp:Rating='3'/>";
+            try
+            {
+                File.WriteAllBytes(raw, new byte[4]);
+                File.WriteAllText(sidecar, header + other + "<rdf:Description rdf:about=''><xmp:Rating>5</xmp:Rating>" +
+                    "<xmp:Related><rdf:Description xmp:Rating='2'/></xmp:Related></rdf:Description></rdf:RDF>");
+                Require(PhotoData.ReadStars(raw) == 5, "Read the rating of a different resource");
+                Rating.Save(raw, 4);
+                var xml = File.ReadAllText(sidecar);
+                Require(PhotoData.ReadStars(raw) == 4 && xml.Contains("xmp:Rating=\"2\"") && xml.Contains("xmp:Rating=\"3\""),
+                    "Saving a score changed a related resource");
+                File.WriteAllText(sidecar, header + other + "</rdf:RDF>");
+                Rating.Save(raw, 1);
+                Require(PhotoData.ReadStars(raw) == 1, "Single named XMP subject");
+                var ambiguous = header + other + "<rdf:Description rdf:about='another'/></rdf:RDF>";
+                File.WriteAllText(sidecar, ambiguous);
+                try { Rating.Save(raw, 1); throw new Exception("Overwrote ambiguous XMP"); }
+                catch (InvalidDataException) { }
+                Require(File.ReadAllText(sidecar) == ambiguous, "Ambiguous metadata changed");
+            }
+            finally { File.Delete(sidecar); File.Delete(raw); }
+            Console.WriteLine("Main XMP subject, nested ratings and ambiguous sidecar preservation passed.");
+        }
+
+        static void CheckGrouping()
+        {
+            // Use distinct paths to exercise the collector's real deduplication and File.Exists checks.
+            string[] paths = { "windows/Assets/cover.jpg", "windows/Assets/viewer.ico", "VERSION", "LICENSE" };
+            var items = paths.Select(path => new RatingStack.Entry(new Photo(path))).ToArray();
+            int errors = 0;
+            var groups = RatingStack.Collect(items, CancellationToken.None, path =>
+            {
+                if (path != paths[3]) errors++;
+                if (path == paths[0]) throw new InvalidDataException();
+                if (path == paths[1]) throw new System.Runtime.InteropServices.COMException();
+                if (path == paths[2]) throw new ArgumentException();
+                return 4;
+            });
+            Require(errors == 3 && groups.Sum(g => g.Count) == 1 && groups[4].Cover.FileName == paths[3], "Per-file errors stopped grouping");
+            try
+            {
+                RatingStack.Collect(items, CancellationToken.None, path => { throw new OperationCanceledException(); });
+                throw new Exception("Grouping swallowed cancellation");
+            }
+            catch (OperationCanceledException) { }
+            Console.WriteLine("Metadata errors isolated. Cancellation still propagates.");
+        }
+
+        static void CheckDngPreview()
+        {
+            const int offset = 65 << 20;
+            byte[] jpeg = File.ReadAllBytes("windows/Assets/cover.jpg");
+            var bytes = new byte[offset + jpeg.Length];
+            using (var writer = new BinaryWriter(new MemoryStream(bytes)))
+            {
+                writer.Write(0x002A4949);
+                writer.Write(8);
+                writer.Write((ushort)2);
+                foreach (int tag in new[] { 513, 514 })
+                {
+                    writer.Write((ushort)tag);
+                    writer.Write((ushort)4);
+                    writer.Write(1);
+                    writer.Write(tag == 513 ? offset : jpeg.Length);
+                }
+                writer.Write(0);
+            }
+            Buffer.BlockCopy(jpeg, 0, bytes, offset, jpeg.Length);
+            var preview = Decoder.Load("test.dng", 256, embeddedOnly: true, bytes: bytes, camera: true);
+            Require(preview.Data.Embedded && preview.Image.PixelWidth == 256, "DNG preview after 64 MiB");
+            Console.WriteLine("Indexed DNG preview beyond 64 MiB passed.");
+        }
+
+        static void CheckColor()
+        {
+            var pixels = Enumerable.Range(0, 17 * 11 * 3).Select(n => (byte)(n * 43)).ToArray();
+            var source = BitmapSource.Create(17, 11, 96, 96, PixelFormats.Bgr24, null, pixels, 51);
+            source.Freeze();
+            var colors = new ColorPipeline();
+            var profile = ColorPipeline.Input(2);
+            var before = colors.Convert(source, profile, new PhotoData());
+            Require(before != source, "Missing test ICC transform");
+            for (int orientation = 1; orientation <= 8; orientation++)
+            {
+                var expected = Decoder.Prepare(Decoder.Orient(before, orientation), true);
+                var oriented = Decoder.Orient(source, orientation);
+                var after = colors.Convert(oriented, profile, new PhotoData());
+                Compare(expected, Decoder.Prepare(after, true));
+                Compare(expected, ColorPipeline.ConvertBands(oriented, profile, ColorPipeline.Input(1), 4));
+            }
+            Console.WriteLine("Single and parallel ICC outputs matched for all eight EXIF orientations.");
+        }
+
+        static void CheckPortrait(string path)
+        {
+            var colors = new ColorPipeline(2);
+            var current = Decoder.Load(path, 0, colors, measure: true);
+            using (var input = File.OpenRead(path))
+            {
+                var frame = BitmapFrame.Create(input, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None);
+                var pixels = new CachedBitmap(frame, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.OnLoad);
+                var before = new WriteableBitmap(new ColorConvertedBitmap(pixels, ColorPipeline.Input(2),
+                    ColorPipeline.Input(1), PixelFormats.Bgra32));
+                Require(current.Data.Swapped && !current.Data.SourcePixels && current.Bins.SequenceEqual(Histogram.Measure(pixels)),
+                    "Expected a rotated, colour-managed photo with a source-space graph");
+                Compare(Decoder.Prepare(Decoder.Orient(before, current.Data.Orientation), true), current.Image);
+            }
+            Console.WriteLine("Full-size portrait matched, {0} x {1}.", current.Data.W, current.Data.H);
+        }
+
+        static void Compare(BitmapSource a, BitmapSource b)
+        {
+            int w = a.PixelWidth, h = a.PixelHeight;
+            Require(w == b.PixelWidth && h == b.PixelHeight && a.Format == b.Format, "ICC output format");
+            int stride = w * 4;
+            byte[] left = new byte[stride * 32], right = new byte[left.Length];
+            for (int y = 0; y < h; y += 32)
+            {
+                var area = new Int32Rect(0, y, w, Math.Min(32, h - y));
+                a.CopyPixels(area, left, stride, 0);
+                b.CopyPixels(area, right, stride, 0);
+                Require(left.SequenceEqual(right), "ICC pixels changed");
+            }
+        }
+
+        static async Task CheckReaders()
+        {
+            var jpeg = File.ReadAllBytes("windows/Assets/cover.jpg");
+            var cache = new PhotoCache(p => { })
+            {
+                Policy = new PreloadPolicy(0, 8, false, 0, 7), LimitedRendering = true
+            };
+            int farReads = 0;
+            // Hold the real LibRaw gate on a different thread. Clear the cache
+            // before releasing it to verify late failures cannot affect a new list.
+            var codec = typeof(RawDecoder).GetField("codec", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+            var batch = Enumerable.Range(0, 7).Select(i => new Photo(i + ".nef", readCamera: () => new byte[16])).ToList();
+            var next = new Photo("next.jpg", readCamera: () => jpeg);
+            batch.Add(next);
+            batch.Add(new Photo("far.jpg", readCamera: delegate { Interlocked.Increment(ref farReads); return jpeg; }));
+            using (var release = new ManualResetEventSlim())
+            using (var entered = new ManualResetEventSlim())
+            {
+                var blocking = Task.Run(() => { lock (codec) { entered.Set(); release.Wait(15000); } });
+                try
+                {
+                    Require(entered.Wait(5000), "Could not pause RAW development");
+                    cache.Plan(batch, 0, 1, 0, 0, new Photo[0]);
+                    for (int i = 0; i < 400 && next.Original == null; i++) await Task.Delay(20);
+                    Require(next.Original != null && batch[0].Original == null && !batch[0].Broken && farReads == 0,
+                        "Serial RAW decoding stalled JPEG work or let the outer window read first");
+                }
+                finally { cache.Clear(); release.Set(); }
+                await blocking;
+            }
+            Console.WriteLine("JPEG decoded while RAW was blocked. Outer preload did not run ahead.");
+        }
+    }
+}

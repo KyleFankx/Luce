@@ -48,6 +48,7 @@ namespace Luce
             directory = dataDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Luce");
             cache = new PhotoCache(LoadedPhoto);
             ratings = new RatingQueue(RatingFailed);
+            nextStep.Tick += delegate { nextStep.Stop(); Advance(); };
             ReadPreferences();
             SetupShortcuts();
             Layout();
@@ -69,6 +70,7 @@ namespace Luce
             Closing += OnClosing;
             slide.Tick += delegate
             {
+                if (Navigating || !FrameReady) return;
                 if (index + 1 >= photos.Count)
                     Stop();
                 else
@@ -134,14 +136,13 @@ namespace Luce
         void Reset(List<Photo> list, int first, bool favoritesOnly)
         {
             Stop();
-            detailDelay.Stop();
-            ResetZoomSession();
-            settled = false;
+            StopZoom();
             CancelScan();
             ClearPanes();
             hdrPhotos.Clear();
             ResetReview();
             isFavorites = favoritesOnly;
+            CancelNavigation();
             photos = list;
             if (menu != null) menu.IsOpen = false;
             direction = 1;
@@ -165,122 +166,48 @@ namespace Luce
             else
             {
                 SetPhoto(picture, null, null);
-                loading.Text = "";
-                filename.Text = "";
-                chart.Source = null;
-                graph.Visibility = Visibility.Collapsed;
+                SetGraph(graph, null);
+                loading.Text = filename.Text = summary.Text = position.Text = folderAddress.Text = "";
+                filename.ToolTip = position.ToolTip = folderAddress.ToolTip = null;
                 Title = "Luce";
                 Plan();
             }
         }
 
-        void Move(int amount)
-        {
-            Stop();
-            if (opening != null && !addingFolders)
-            {
-                pendingSteps.Add(amount);
-                return;
-            }
-            if (Comparing)
-                MovePane(amount);
-            else
-                Select(index + amount);
-        }
-
-        void Select(int n, bool keepPanes = false)
-        {
-            if (n < 0 || n >= photos.Count || busy || exiting) return;
-            if (!keepPanes) ResetZoomSession();
-            settled = false;
-            if (!keepPanes && panes.Count > 0)
-                ClearPanes();
-            if (scanning != null && scanning != photos[n] && !panes.Any(p => photos[p.Index] == scanning))
-                CancelScan();
-            if (index >= 0 && n != index)
-                direction = n > index ? 1 : -1;
-            index = n;
-            zoom = 0;
-            pan = new Vector();
-            UpdateLocation();
-            UpdatePanelSelection();
-            detailDelay.Stop();
-            Plan();
-            RefreshImage();
-            RefreshRating();
-            CenterStrip();
-            PaintStrip();
-            detailDelay.Start();
-        }
-
         void Plan()
         {
-            var targets = new List<Photo>();
-            var onScreen = Comparing ? panes.Select(p => photos[p.Index]).ToArray() : new Photo[0];
-            if (Comparing)
-            {
-                foreach (var pane in panes)
-                    AddDetail(targets, photos[pane.Index], pane.Fit * pane.Ratio, pane.Ratio > 1);
-            }
-            else if (Current != null)
-                AddDetail(targets, Current, ZoomFactor(), zoom > 0);
+            var onScreen = Comparing ? panes.Select(p => photos[p.Index]).ToArray() :
+                pendingIndex >= 0 ? new[] { Current } : new Photo[0];
+            int travel = pendingIndex < 0 ? direction : Math.Sign(pendingIndex - index);
             cache.ShowHistogram = showGraph;
-            cache.Plan(photos, index, direction, FirstVisible, LastVisible, onScreen, targets);
-            // Release large bitmap references held by controls as soon as the cache drops them.
-            if (Comparing)
-            {
-                foreach (var pane in panes)
-                    BindPhoto(pane.PhotoView, photos[pane.Index]);
-            }
-            else
-                BindPhoto(picture, Current);
-        }
-
-        void AddDetail(List<Photo> targets, Photo photo, double factor, bool zoomed)
-        {
-            if (photo.Data == null || photo.Inspection != null || HdrFor(photo) != null) return;
-            int edge = Math.Max(photo.Data.W, photo.Data.H);
-            if (edge <= PhotoCache.PreviewEdge) return;
-            // A still single image and magnified panes always get the original.
-            // Constrain concurrency and speculative caching, never inspection resolution.
-            if (zoomed || (keepDetail && cache.WantsOriginal(photo)) ||
-                (settled && (!Comparing || edge * factor > PhotoCache.PreviewEdge)))
-                targets.Add(photo);
+            cache.Plan(photos, pendingIndex < 0 ? index : pendingIndex, travel, FirstVisible, LastVisible, onScreen);
         }
 
         void BindPhoto(PhotoImage view, Photo photo)
         {
-            var image = photo == null ? null : photo.DisplayImage(cache.Detail(photo));
-            SetPhoto(view, photo, image);
+            SetPhoto(view, photo, photo == null ? null : photo.DisplayImage);
         }
 
-        void LoadedPhoto(Photo photo, bool detail)
+        void LoadedPhoto(Photo photo)
         {
-            if (detail)
+            if (photo == Pending && photo.LoadFinished)
             {
-                // Keep layout fixed. Reuse the decoded original for the final filmstrip tile.
-                if (!Comparing && photo == Current) BindPhoto(picture, photo);
-                foreach (var pane in panes)
-                    if (photos[pane.Index] == photo) BindPhoto(pane.PhotoView, photo);
-                RefreshThumbnail(photo);
-                if (showGraph || hdr) UpdateGraph();
-                if (cache.Detail(photo) == null) Notify("原图解码失败，当前仅显示预览");
+                Present(pendingIndex, pendingPane);
                 return;
             }
-            bool onScreen = photo == Current || panes.Any(p => photos[p.Index] == photo);
             if (photo == Current)
             {
                 RefreshImage();
                 RefreshRating();
+                if (photo.LoadFinished) AwaitPaint();
+                return;
             }
-            else if (onScreen)
+            if (panes.Any(p => photos[p.Index] == photo))
             {
                 ArrangePanes(false);
                 UpdateGraph();
             }
 
-            if (onScreen && (settled || keepDetail))
-                Plan();
             RefreshThumbnail(photo);
         }
 
@@ -299,9 +226,11 @@ namespace Luce
             if (p == null) return;
             BindPhoto(picture, Comparing ? null : p);
             UpdateGraph();
-            loading.Text = picture.Source != null ? "" : p.Broken ? "无法预览此照片，请检查文件或系统解码器" : "正在读取…";
+            loading.Text = p.Broken ? "无法预览此照片，请检查文件或系统解码器" : "";
             var d = p.Data;
-            summary.Text = d == null ? "" : Path.GetExtension(p.FileName).TrimStart('.').ToUpperInvariant() + "    ·    " + d.W + " × " + d.H + "    ·    " + d.Size;
+            string format = Path.GetExtension(p.FileName).TrimStart('.').ToUpperInvariant();
+            summary.Text = d == null ? "" : format + (d.Embedded ? " 机内预览" : "") +
+                "    ·    " + d.W + " × " + d.H + "    ·    " + d.Size;
             if (details.IsVisible && panelMode == PanelMode.Info)
                 ShowInfo();
             LayoutImage();
@@ -310,8 +239,10 @@ namespace Luce
         void RefreshRating()
         {
             if (Current == null) return;
+            favorite.IsEnabled = deleteButton.IsEnabled = reviewButton.IsEnabled = !Current.IsCamera;
             for (int i = 0; i < stars.Length; i++)
             {
+                stars[i].IsEnabled = !Current.IsCamera;
                 bool filled = i < Current.Stars;
                 if (Equals(stars[i].Tag, filled)) continue;
                 stars[i].Tag = filled;
@@ -335,7 +266,7 @@ namespace Luce
                 return;
             }
 
-            if (photos.Count < 2) return;
+            if (photos.Count < 2 || Navigating || ReplacingLibrary || busy || exiting) return;
             if (Comparing)
                 Select(index);
             if (index == photos.Count - 1)
@@ -350,6 +281,7 @@ namespace Luce
             if (slide.IsEnabled)
             {
                 slide.Stop();
+                StopNavigation();
                 play.Content = Icon("play", 16);
             }
         }

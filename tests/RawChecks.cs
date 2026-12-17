@@ -34,21 +34,22 @@ namespace Luce
             using (var input = File.OpenRead(path)) raw = RawPreview.Find(path, input);
             if (raw == null) throw new InvalidDataException("Missing camera preview");
             var colors = new ColorPipeline();
-            var preview = Decoder.Load(path, PhotoCache.PreviewEdge, colors, thumbnail: true);
-            var detail = Decoder.Load(path, 0, colors, measure: true);
+            var preview = Decoder.Load(path, PhotoCache.ThumbnailDecodeEdge, colors, thumbnail: true);
+            var detail = Decoder.Load(path, 0, colors, embeddedOnly: true, measure: true);
             if (!preview.Data.Embedded || preview.Thumbnail == null || preview.Data.ColorName != detail.Data.ColorName ||
                 detail.Image.PixelWidth != detail.Data.W || detail.Image.PixelHeight != detail.Data.H ||
                 !detail.Bins.SequenceEqual(Histogram.ReadFull(path, CancellationToken.None)))
                 throw new InvalidDataException("Preview, detail or histogram mismatch");
             if (raw.Color == 2 && detail.Data.ColorName == ColorPipeline.Names[2])
             {
-                var reference = Decoder.Load(path, 0, new ColorPipeline(2));
+                var reference = Decoder.Load(path, 0, new ColorPipeline(2), embeddedOnly: true);
                 if (!Rgb(reference.Image).SequenceEqual(Rgb(detail.Image)))
                     throw new InvalidDataException("Adobe RGB interpretation mismatch");
             }
-            var sensor = RawDecoder.Load(path, 0, colors, false, true, raw);
+            var sensor = Decoder.Load(path, 0, colors, measure: true);
             if (!sensor.Image.IsFrozen || !sensor.Data.Sensor || sensor.Data.ExifColor != 1 ||
-                sensor.Bins.Sum() != 3 * sensor.Data.W * sensor.Data.H)
+                sensor.Bins.Sum() != 3 * sensor.Data.W * sensor.Data.H ||
+                !sensor.Data.SourcePixels || !sensor.Bins.SequenceEqual(Histogram.Measure(sensor.Image)))
                 throw new InvalidDataException("RAW decode or histogram mismatch");
             Console.WriteLine("{0}  {1}  {2}  {3}x{4}", Path.GetFileName(path), preview.Data.Camera,
                 preview.Data.ColorName, sensor.Data.W, sensor.Data.H);

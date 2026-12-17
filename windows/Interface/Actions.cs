@@ -23,21 +23,38 @@ namespace Luce
     partial class Viewer
     {
         readonly RatingQueue ratings;
-        bool exiting;
+        bool exiting, closeRequested;
         readonly HashSet<string> favorites = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         string FavoritesFile { get { return Path.Combine(directory, "favorites.txt"); } }
+
+        // During replacement the previous image is still visible, but keys target the new list.
+        bool SelectionReady()
+        {
+            if (ReplacingLibrary) { Notify("正在打开新列表，请稍后再操作"); return false; }
+            if (Navigating) { Notify("正在切图，按 Esc 停在当前照片"); return false; }
+            return Current != null;
+        }
+
+        bool RequireLocalPhoto()
+        {
+            if (!SelectionReady()) return false;
+            if (!Current.IsCamera) return true;
+            Notify("相机直连仅供查看，请换用读卡器操作");
+            return false;
+        }
+
         void Rate(int rating)
         {
-            Stop();
             var item = Current;
-            if (item == null || busy || exiting || item.Broken) return;
-            if (item.Preview == null && item.Thumb == null)
+            if (!RequireLocalPhoto() || busy || exiting || item.Broken) return;
+            Stop();
+            if (item.Original == null)
             {
                 Notify("照片还在读取，请稍后再打分");
                 return;
             }
 
-            if (item.Stars == rating && item.Data != null) return;
+            if (item.Stars == rating && (rating != 0 || !item.Rejected)) return;
             ratings.Set(item, rating);
             RefreshRating();
             if (panelMode == PanelMode.Stacks) RefreshStacks();
@@ -53,21 +70,33 @@ namespace Luce
             Error(item.Name + " 评分未保存", error);
         }
 
+        // A close during an export or batch write is deferred until both have finished.
+        bool ResumeClose()
+        {
+            if (!closeRequested) return false;
+            if (!busy && exporting == null)
+            {
+                closeRequested = false;
+                Close();
+            }
+            return true;
+        }
+
         async void OnClosing(object sender, CancelEventArgs e)
         {
-            if (exporting != null)
+            if (exiting || busy || exporting != null)
             {
                 e.Cancel = true;
-                exporting.Cancel();
-                closeAfterExport = true;
-                Notify("正在结束导出…");
+                if (exiting || closeRequested) return;
+                closeRequested = true;
+                if (exporting != null) exporting.Cancel();
+                Notify(busy ? "正在完成当前操作，完成后关闭…" : "正在结束导出…");
                 return;
             }
 
-            if (busy || ratings.IsSaving || exiting)
+            if (ratings.IsSaving)
             {
                 e.Cancel = true;
-                if (busy || exiting) return;
                 exiting = true;
                 CancelOpen();
                 Stop();
@@ -90,7 +119,7 @@ namespace Luce
                 Multiselect = true,
                 Filter = "照片|" + string.Join(";", Photo.Types.Split(' ').Select(s => "*" + s))
             };
-            if (Current != null)
+            if (Current != null && !Current.IsCamera)
                 dialog.InitialDirectory = Path.GetDirectoryName(Current.FileName);
             if (dialog.ShowDialog(this) == true)
                 accept(dialog.FileNames);
@@ -113,7 +142,7 @@ namespace Luce
 
         void ToggleFavorite()
         {
-            if (Current == null) return;
+            if (!RequireLocalPhoto()) return;
             string path = Current.FileName;
             bool add = !favorites.Remove(path);
             if (add)
@@ -137,7 +166,7 @@ namespace Luce
 
         void Copy()
         {
-            if (Current == null) return;
+            if (!RequireLocalPhoto()) return;
             try
             {
                 System.Windows.Clipboard.SetFileDropList(new StringCollection { Current.FileName });
@@ -151,7 +180,7 @@ namespace Luce
 
         void Reveal()
         {
-            if (Current == null) return;
+            if (!RequireLocalPhoto()) return;
             try
             {
                 Process.Start("explorer.exe", "/select,\"" + Current.FileName + "\"");
@@ -164,7 +193,7 @@ namespace Luce
 
         void OpenWith()
         {
-            if (Current == null) return;
+            if (!RequireLocalPhoto()) return;
             Stop();
             try
             {
@@ -178,11 +207,11 @@ namespace Luce
 
         async void Recycle()
         {
+            if (!RequireLocalPhoto() || busy || exiting) return;
             Stop();
-            if (Current == null || busy || exiting) return;
             var item = Current;
             if (MessageBox.Show(this, "将「" + (MultipleFolders ? item.FileName : item.Name) + "」移到回收站？", "Luce", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
-            if (item != Current) return;
+            if (item != Current || !SelectionReady()) return;
             busy = true;
             CancelOpen();
             try
@@ -205,14 +234,15 @@ namespace Luce
             finally
             {
                 busy = false;
+                ResumeClose();
             }
         }
 
         async void Print()
         {
-            Stop();
             var item = Current;
-            if (item == null) return;
+            if (!RequireLocalPhoto()) return;
+            Stop();
             try
             {
                 var dialog = new PrintDialog();
@@ -240,7 +270,7 @@ namespace Luce
         StorageFile toShare;
         async void Share()
         {
-            if (Current == null) return;
+            if (!RequireLocalPhoto()) return;
             Stop();
             try
             {
@@ -313,7 +343,7 @@ namespace Luce
             {
                 field(d.Sensor ? "RAW 解码" : d.Embedded ? "内嵌预览" : "尺寸", d.W + " × " + d.H + "    " + d.Size);
                 field("源色彩空间", d.ColorName);
-                if (RawPreview.Supports(Current.FileName) && (d.Embedded || Current.Inspection != null))
+                if (RawPreview.Supports(Current.FileName) && (d.Embedded || d.Sensor))
                     Option(RawCommand, "file-image", InspectRaw);
                 field("拍摄时间", d.Date);
                 field("相机", d.Camera);
@@ -321,8 +351,9 @@ namespace Luce
                 field("拍摄参数", d.Exposure);
             }
 
-            field("评分位置", Rating.IsJpeg(Current.FileName) ? "照片内的 XMP 星级" : Path.GetFileName(Rating.Sidecar(Current.FileName)));
-            field("所在文件夹", Path.GetDirectoryName(Current.FileName));
+            field("评分位置", Current.IsCamera ? "相机直连只读，请用读卡器评分" :
+                Rating.IsJpeg(Current.FileName) ? "照片内的 XMP 星级" : Path.GetFileName(Rating.Sidecar(Current.FileName)));
+            field("所在文件夹", Current.Folder);
         }
 
     }

@@ -11,6 +11,7 @@ namespace Luce
     {
         delegate IntPtr Init(uint flags);
         delegate int Open(IntPtr state, [MarshalAs(UnmanagedType.LPWStr)] string path);
+        delegate int OpenBuffer(IntPtr state, IntPtr data, UIntPtr length);
         delegate int Step(IntPtr state);
         delegate float Multiplier(IntPtr state, int index);
         delegate void Parameter(IntPtr state, int index, float value);
@@ -37,6 +38,7 @@ namespace Luce
         static readonly NativeCodec codec = LoadCodec();
         static readonly Init init = codec.Export<Init>("libraw_init");
         static readonly Open open = codec.Export<Open>("libraw_open_wfile");
+        static readonly OpenBuffer openBuffer = codec.Export<OpenBuffer>("libraw_open_buffer");
         static readonly Step unpack = codec.Export<Step>("libraw_unpack"), process = codec.Export<Step>("libraw_dcraw_process");
         static readonly Step width = codec.Export<Step>("libraw_get_raw_width"), height = codec.Export<Step>("libraw_get_raw_height");
         static readonly Multiplier white = codec.Export<Multiplier>("libraw_get_cam_mul");
@@ -50,14 +52,20 @@ namespace Luce
             if (error != 0) throw new InvalidDataException("LibRaw 无法解码该文件 (" + error + ")。");
         }
 
-        static BitmapSource Develop(string path)
+        static BitmapSource Develop(string path, byte[] buffer)
         {
             var state = init(0);
             if (state == IntPtr.Zero) throw new OutOfMemoryException();
             IntPtr image = IntPtr.Zero;
+            GCHandle pinned = default(GCHandle);
             try
             {
-                Check(open(state, path));
+                if (buffer == null) Check(open(state, path));
+                else
+                {
+                    pinned = GCHandle.Alloc(buffer, GCHandleType.Pinned);
+                    Check(openBuffer(state, pinned.AddrOfPinnedObject(), (UIntPtr)buffer.Length));
+                }
                 if ((long)width(state) * height(state) > 150000000) throw new InvalidDataException("RAW 尺寸过大。");
                 Check(unpack(state));
                 // The RAW white balance multipliers apply to sensor channels, before the camera matrix.
@@ -84,30 +92,31 @@ namespace Luce
             {
                 if (image != IntPtr.Zero) free(image);
                 close(state);
+                if (pinned.IsAllocated) pinned.Free();
             }
         }
 
-        public static Loaded Load(string path, int edge, ColorPipeline colors, bool thumbnail, bool measure, RawPreview raw)
+        public static Loaded Load(string path, int edge, ColorPipeline colors, bool thumbnail, bool measure, RawPreview raw, byte[] buffer = null)
         {
-            lock (codec)
+            BitmapSource pixels;
+            lock (codec) pixels = Develop(path, buffer);
+            var data = new PhotoData
             {
-                var pixels = Develop(path);
-                var data = new PhotoData
-                {
-                    Sensor = true, Orientation = 1, ExifColor = 1, Width = pixels.PixelWidth, Height = pixels.PixelHeight,
-                    Bytes = new FileInfo(path).Length, Stars = Rating.ReadSidecar(path, 0)
-                };
-                if (raw != null) { data.Camera = raw.Camera; data.Date = raw.Date; data.Lens = raw.Lens; }
-                var bins = measure ? Histogram.Measure(pixels) : null;
-                if (edge > 0 && Math.Max(data.W, data.H) > edge)
-                {
-                    double factor = edge / (double)Math.Max(data.W, data.H);
-                    pixels = new WriteableBitmap(new TransformedBitmap(pixels, new ScaleTransform(factor, factor)));
-                }
-                var image = colors.Convert(pixels, null, data);
-                image.Freeze();
-                return new Loaded { Image = image, Data = data, Bins = bins, Thumbnail = thumbnail ? Decoder.Thumbnail(image) : null };
+                Sensor = true, Orientation = 1, ExifColor = 1, Width = pixels.PixelWidth, Height = pixels.PixelHeight,
+                Bytes = buffer == null ? new FileInfo(path).Length : buffer.Length
+            };
+            if (path != null) data.SetScore(Rating.ReadSidecar(path, 0));
+            if (raw != null) { data.Camera = raw.Camera; data.Date = raw.Date; data.Lens = raw.Lens; }
+            var bins = measure ? Histogram.Measure(pixels) : null;
+            if (edge > 0 && Math.Max(data.W, data.H) > edge)
+            {
+                double factor = edge / (double)Math.Max(data.W, data.H);
+                pixels = new WriteableBitmap(new TransformedBitmap(pixels, new ScaleTransform(factor, factor)));
             }
+            var converted = colors.Convert(pixels, null, data);
+            data.SourcePixels = converted == pixels;
+            var image = Decoder.Prepare(converted, edge == 0);
+            return new Loaded { Image = image, Data = data, Bins = bins, Thumbnail = thumbnail ? Decoder.Thumbnail(image) : null };
         }
     }
 }

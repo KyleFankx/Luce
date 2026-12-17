@@ -8,6 +8,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Input;
 
 namespace Luce
@@ -44,8 +45,11 @@ namespace Luce
                 finally { viewer.Close(); }
             };
             app.Run(viewer);
-            File.Delete(Path.Combine(preferences, "display.txt"));
-            if (Directory.Exists(preferences)) Directory.Delete(preferences);
+            if (Directory.Exists(preferences))
+            {
+                File.Delete(Path.Combine(preferences, "display.txt"));
+                Directory.Delete(preferences);
+            }
             return result;
         }
     }
@@ -70,8 +74,20 @@ namespace Luce
 
         public async Task RunChecks()
         {
+            foreach (var format in new[] { PixelFormats.Rgb24, PixelFormats.Bgr24, PixelFormats.Bgr32, PixelFormats.Bgra32 })
+            {
+                int stride = 3 * (format.BitsPerPixel / 8);
+                var pixels = Enumerable.Range(0, stride * 3).Select(i => (byte)(i * 7)).ToArray();
+                var source = BitmapSource.Create(3, 3, 96, 96, format, null, pixels, stride);
+                var reference = new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
+                Require(Histogram.Measure(source).SequenceEqual(Histogram.Measure(reference)), "Histogram channel order");
+            }
             var policy = new PreloadPolicy();
-            Require(policy.Before == 25 && policy.After == 25, "Default preload window");
+            Require(policy.Before == 25 && policy.After == 25 && policy.RenderBefore == 25 && policy.RenderAfter == 25,
+                "Default preload and render windows");
+            var custom = policy.WithCounts(true, 4, 31).WithCounts(false, 2, 41);
+            Require(custom.Before == 2 && custom.After == 41 && custom.RenderBefore == 2 && custom.RenderAfter == 31,
+                "Independent per-side bounds");
             for (int i = 0; i < 3; i++) policy.Observe(340);
             Require(policy.Before == 25 && policy.After == 25, "Manual preload must stay fixed");
             policy = new PreloadPolicy(automatic: true);
@@ -96,22 +112,42 @@ namespace Luce
                 Open(folder);
                 Move(-1);
                 Move(1);
-                await Until(() => opening == null && photos.Count == files.Length && photos.All(p => p.Preview != null),
+                await Until(() => opening == null && !Navigating && photos.Count == files.Length && photos.All(p => p.Original != null),
                     "Loading the most recent folder");
                 Require(index == 1 && photos.Select(p => p.FileName).SequenceEqual(files),
                     "Apply each early key in order to the newest folder, including boundary clamping");
-                await Until(() => cache.Detail(Current) != null, "Settled original with graph disabled");
+                Require(photos.All(p => p.Original.IsFrozen && p.Original.PixelWidth == p.Data.W &&
+                    p.Original.PixelHeight == p.Data.H && p.Original != p.Thumb), "Reduced frame in preload window");
+                var last = photos.Last().Original;
+                Select(photos.Count - 1);
+                Require(picture.Source == last && zoom == 0, "First unzoomed frame must be the cached original");
+                Select(1);
+                Require(picture.Source == Current.Original, "Reverse navigation demoted the original");
+                long frameBytes = 4L * Current.Data.W * Current.Data.H;
+                var rendered = photos.ToList();
+                var empty = new List<Photo>();
+                long budget = frameBytes * 3;
+                Require(OriginalMemory.Trim(rendered, 1, empty, ref budget) && rendered.Count == 3 && budget == 0,
+                    "Full-resolution memory limit");
+                rendered = photos.ToList();
+                budget = 0;
+                Require(OriginalMemory.Trim(rendered, 4, empty, ref budget) && rendered.Count == 4 && budget < 0,
+                    "Visible panes were evicted");
+                var large = new List<Photo> { new Photo("large.jpg") { FileBytes = 80L << 20 } };
+                budget = frameBytes * 4 + (40L << 20);
+                Require(OriginalMemory.Trim(rendered, 4, large, ref budget) && large.Count == 0 && budget == (40L << 20),
+                    "Evicted large file was scheduled again");
                 Require(photos.All(p => p.Bins == null) && scanning == null && !graph.IsVisible &&
                     hdrPhotos.Count == 0 && reviewing == null && reviewed.Count == 0,
                     "Ordinary viewing should not initiate hidden work");
                 showGraph = true;
                 UpdateGraph();
-                await Until(() => Current.ExactBins && graph.IsVisible, "Enable graph on a cached image");
+                await Until(() => Current.Bins != null && graph.IsVisible, "Enable graph on a cached image");
                 Require(FocusManager.GetFocusedElement(this) == root, "Missing initial keyboard focus target");
                 Require(PhotoData.MetadataText(new[] { "NIKKOR", "Z 24-120mm", " " }) == "NIKKOR Z 24-120mm",
                     "EXIF lens array");
                 Move(-1);
-                await Until(() => graph.IsVisible, "Graph after navigation");
+                await Until(() => !Navigating && graph.IsVisible, "Graph after navigation");
                 await CheckSingleZoom();
                 await CheckRatings(folder);
                 await CheckEncoding();
@@ -123,18 +159,425 @@ namespace Luce
                 var old = photos;
                 Reset(new List<Photo>(), -1, false);
                 await Until(() => scanning == null, "Cancelling histogram scans");
-                Require(old.All(p => p.Thumb == null && p.Preview == null && p.Bins == null && cache.Detail(p) == null),
+                Require(old.All(p => p.Thumb == null && p.Original == null && p.Bins == null),
                     "Old collection retained image buffers");
                 Require(picture.Item == null && picture.Fading == null && board.Children.Count == 0, "Detached views");
+                await CheckFullWindow(files[0]);
+                await CheckMemorySource(files[0]);
+                await CheckLibraryTransitions(files);
+                await CheckWarmReversal(files);
+                await CheckSlideLoading(files[0]);
+                await CheckQueuedMerge(files);
+                await CheckFailedFrame(files[0]);
+                await CheckSeparateWindows(files);
+                await CheckColdNavigation(files);
+                await CheckLoadingBar(files[0]);
                 await CheckFolders(folder);
                 await CheckFilmstrip();
                 CheckUpdates(folder);
+                CheckBusyClose();
             }
             finally
             {
                 foreach (string file in files) File.Delete(file);
                 Directory.Delete(folder);
             }
+        }
+
+        async Task CheckFullWindow(string fixture)
+        {
+            // Reuse a local test file with independent photo objects to exercise the entire window.
+            var batch = Enumerable.Range(0, 51).Select(i => new Photo(fixture)).ToList();
+            cache.Policy = new PreloadPolicy();
+            Reset(batch, 25, false);
+            await Until(() => cache.Ready == 51, "Full 25 + 1 + 25 original window");
+            Require(batch.All(p => p.Original != null && p.Original.PixelWidth == p.Data.W &&
+                p.Original.PixelHeight == p.Data.H && p.Original.IsFrozen && p.Bins != null),
+                "Far end of the preload window is not at native resolution");
+            long before = PhotoStream.Total;
+            for (int i = 0; i < 25; i++)
+            {
+                var next = batch[26 + i].Original;
+                Move(1);
+                await Until(() => !Navigating, "Ordered cache hit");
+                Require(picture.Source == next && zoom == 0, "First visible frame used a proxy");
+            }
+            Require(before == PhotoStream.Total, "Navigation reread a ready original");
+            Require(batch.Take(25).All(p => p.Original == null) && cache.Ready == 26, "Stale originals outside window");
+            Reset(new List<Photo>(), -1, false);
+            Require(batch.All(p => p.Original == null), "Window not released");
+            Console.WriteLine("51 full-size originals ready, 25 first-frame cache hits and no rereads passed.");
+        }
+
+        async Task CheckMemorySource(string fixture)
+        {
+            // Exercise read-only behavior with an in-memory JPEG, without Shell or a device.
+            var bytes = File.ReadAllBytes(fixture);
+            var local = new Photo(fixture);
+            int calls = 0;
+            var remote = new Photo(@"Camera\DCIM\frame.jpg", null, "test:original", delegate { calls++; return bytes; });
+            Reset(new List<Photo> { remote, local }, 0, false);
+            await Until(() => cache.Ready == 2, "Memory and local playback");
+            Require(stars.All(b => !b.IsEnabled) && !deleteButton.IsEnabled && !favorite.IsEnabled &&
+                picture.Source == remote.Original && remote.Bins.SequenceEqual(local.Bins), "Read-only camera UI");
+            if (remote.Data.SourcePixels)
+            {
+                var expected = remote.Bins;
+                remote.Bins = null;
+                UpdateGraph();
+                await Until(() => remote.Bins != null, "Re-enable graph");
+                Require(calls == 1 && remote.Bins.SequenceEqual(expected), "Graph reread a source-space frame");
+            }
+            Rate(4);
+            ratings.Set(remote, 2);
+            bool applied = await ratings.ApplySuggestionAsync(remote, 3, remote.Revision, () => true);
+            Require(!applied && remote.Revision == 0 && !ratings.IsSaving, "Camera rating reached the writer");
+            Move(1);
+            await Until(() => !Navigating, "Local photo selected");
+            Require(stars.All(b => b.IsEnabled) && deleteButton.IsEnabled && picture.Source == local.Original,
+                "Local controls stayed locked after device navigation");
+            Reset(new List<Photo>(), -1, false);
+            Console.WriteLine("In-memory JPEG, read-only selection and local controls passed.");
+        }
+
+        async Task CheckLibraryTransitions(string[] files)
+        {
+            // Keep every file in the preload window while rotating the smaller bitmap window.
+            cache.Policy = new PreloadPolicy(7, 7, false, 1, 1);
+            var list = files.Select(f => new Photo(f)).ToList();
+            Reset(list, 0, false);
+            await Until(() => cache.LoadedCount == list.Count && cache.Ready == 2, "Fill encoded window");
+            long before = PhotoStream.Total;
+            foreach (int n in new[] { 1, 2, 3, 4, 5, 6, 5, 4, 3, 2, 1, 0 })
+            {
+                Select(n);
+                int expected = n == 0 || n == list.Count - 1 ? 2 : 3;
+                await Until(() => !Navigating && cache.LoadedCount == list.Count && cache.Ready == expected,
+                    "Rotate bitmap window");
+                Require(picture.Source == list[n].Original && picture.Source != null, "Wrong promoted frame");
+            }
+            long extra = PhotoStream.Total - before;
+
+            // Simulate a replacement folder scan while the old picture is still visible.
+            using (opening = new System.Threading.CancellationTokenSource())
+            {
+                Move(1);
+                Rate(Current.Stars == 5 ? 4 : 5);
+                await ratings.DrainAsync();
+                CancelOpen();
+            }
+            opening = null;
+            Reset(new List<Photo>(), -1, false);
+            Console.WriteLine("Window rotation: {0} additional bytes, prior rating edits: {1}, graph retained: {2}",
+                extra, list[0].Revision, graph.Tag != null);
+            Require(list[0].Revision == 0, "Rating was written to a previous library during replacement");
+            Require(extra == 0, "Demoted originals reread files within the preload window");
+            Require(graph.Tag == null && chart.Tag == null && filename.ToolTip == null &&
+                folderAddress.ToolTip == null, "Closed library retained metadata");
+        }
+
+        async Task CheckWarmReversal(string[] files)
+        {
+            cache.Policy = new PreloadPolicy();
+            Reset(files.Take(3).Select(f => new Photo(f)).ToList(), 0, false);
+            await Until(() => cache.Ready == 3 && FrameReady && displayed.ElapsedMilliseconds >= 220, "Warm frames");
+            // No dispatcher render between these inputs. The second frame must still be shown.
+            Move(1);
+            Move(1);
+            Move(-1);
+            Move(1);
+            Require(index == 1 && picture.Source == Current.Original && TargetIndex == 2, "Reversal bypassed the paint wait");
+            await Until(() => index == 2 && !Navigating, "Complete reversal");
+            Console.WriteLine("Warm reversal before rendering passed.");
+        }
+
+        async Task CheckSlideLoading(string file)
+        {
+            var interval = slide.Interval;
+            var bytes = File.ReadAllBytes(file);
+            using (var gate = new System.Threading.ManualResetEventSlim(false))
+            {
+                var slow = new Photo(@"camera\slide.jpg", null, "slide", delegate { gate.Wait(15000); return bytes; });
+                try
+                {
+                    slide.Interval = TimeSpan.FromMilliseconds(100);
+                    Reset(new List<Photo> { slow, new Photo(file) }, 0, false);
+                    await Until(() => photos[1].Original != null, "Load second slide");
+                    SlideShow();
+                    await Task.Delay(280);
+                    Require(Current == slow && slide.IsEnabled && slow.Original == null, "Slideshow skipped a slow first photo");
+                    gate.Set();
+                    await Until(() => index == 1 && !slide.IsEnabled, "Resume slideshow after first render");
+                    gate.Reset();
+                    Reset(new List<Photo> { new Photo(file), slow }, 0, false);
+                    await Until(() => FrameReady, "Load first slide");
+                    SlideShow();
+                    await Until(() => Pending == slow, "Wait for delayed slide");
+                    SlideShow();
+                    Require(!slide.IsEnabled && !Navigating, "Pause kept a pending slide");
+                    SlideShow();
+                    await Until(() => Pending == slow, "Resume delayed slide");
+                    var escape = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(this), 0, Key.Escape)
+                    {
+                        RoutedEvent = Keyboard.PreviewKeyDownEvent
+                    };
+                    RaiseEvent(escape);
+                    Require(escape.Handled && !slide.IsEnabled && !Navigating, "Escape kept a pending slide");
+                    gate.Set();
+                    await Until(() => slow.Original != null, "Finish paused preload");
+                    Require(index == 0 && picture.Source == Current.Original, "Slide advanced after pause");
+                }
+                finally
+                {
+                    gate.Set();
+                    Stop();
+                    slide.Interval = interval;
+                }
+            }
+            Console.WriteLine("Slow first slide, automatic resume and pause during loading passed.");
+        }
+
+        async Task CheckQueuedMerge(string[] files)
+        {
+            var list = files.Select(f => new Photo(f)).ToList();
+            cache.Policy = new PreloadPolicy();
+            Reset(new List<Photo> { list[0], list[4], list[6] }, 0, false);
+            await Until(() => cache.Ready == 3, "Preload before merge");
+            Select(0);
+            Move(1);
+            Move(1);
+            MergeLibrary(list);
+            await Until(() => !Navigating, "Finish two moves across a merge");
+            Require(Current == list[2], "Two queued steps jumped across inserted files");
+            TogglePane(1);
+            Select(3, true);
+            Move(-1);
+            Move(-1);
+            var earlier = new Photo(files[0]);
+            MergeLibrary(new[] { earlier }.Concat(list).ToList());
+            await Until(() => !Navigating, "Reverse in a comparison after merge");
+            Require(Current == list[0] && Comparing && panes.Any(p => photos[p.Index] == list[1]),
+                "Reverse merge lost the comparison or counted a pinned image");
+            Reset(new List<Photo>(), -1, false);
+            Console.WriteLine("Forward and reverse steps during library merges passed.");
+        }
+
+        async Task CheckFailedFrame(string file)
+        {
+            int transfers = 0;
+            var broken = new Photo(@"camera\interrupted.jpg", null, "interrupted", delegate
+            {
+                System.Threading.Interlocked.Increment(ref transfers);
+                throw new EndOfStreamException();
+            });
+            var list = new List<Photo> { new Photo(file), broken, new Photo(file) };
+            cache.Policy = new PreloadPolicy(1, 1, false, 0, 0);
+            Reset(list, 0, false);
+            await Until(() => Current.Original != null, "Before failed transfer");
+            Move(1);
+            await Until(() => !Navigating && Current == broken && broken.Broken, "Interrupted read");
+            Require(!loadTrack.IsVisible && picture.Source == null && loading.Text.Length > 0, "Failed frame held old pixels");
+            Move(1);
+            await Until(() => !Navigating && Current == list[2] && picture.Source != null, "Recover after failed transfer");
+            Require(picture.Source == Current.Original && loading.Text.Length == 0, "Failed transfer blocked next frame");
+            Require(transfers == 1, "Failed camera read was retried by a decoder");
+            Reset(new List<Photo>(), -1, false);
+            Console.WriteLine("Interrupted camera read and recovery passed.");
+        }
+
+        async Task CheckSeparateWindows(string[] files)
+        {
+            cache.Policy = new PreloadPolicy(3, 3, false, 1, 2);
+            var list = files.Select(f => new Photo(f)).ToList();
+            Reset(list, 3, false);
+            await Until(() => cache.LoadedCount == 7 && cache.Ready == 4, "Separate read and render windows");
+            Require(list.Where(p => p.Original != null).SequenceEqual(list.Skip(2).Take(4)),
+                "Asymmetric render window");
+            long read = PhotoStream.Total;
+            ApplyPreload(new PreloadPolicy(3, 3));
+            await Until(() => cache.Ready == 7, "Decode from encoded data");
+            Require(PhotoStream.Total == read && cache.LoadedCount == 7, "Promoting preloaded files reread storage");
+            ApplyPreload(new PreloadPolicy(3, 3, false, 1, 1));
+            Move(-1);
+            Move(1);
+            Move(1);
+            Move(-1);
+            await Until(() => !Navigating && cache.LoadedCount == 7 && cache.Ready == 3, "Rapid forward and reverse cache turnover");
+            Require(Current == list[3] && list.Skip(2).Take(3).All(p => p.Original != null) &&
+                picture.Source == Current.Original, "A late decode replaced the active image");
+            ApplyPreload(new PreloadPolicy(3, 3, true, 0, 0));
+            Require(cache.Ready == 1 && Current.Original == picture.Source, "Zero pre-render lost the active frame");
+            await Until(() => cache.LoadedCount == 7, "Read without speculative rendering");
+            TogglePane(0);
+            await Until(() => cache.Ready == 2 && panes.All(p => p.PhotoView.Source == list[p.Index].Original),
+                "Pin comparison outside render window");
+            TogglePane(0);
+            Require(cache.Ready == 1 && !Comparing, "Unpin comparison after removing a pane");
+            cache.Policy = new PreloadPolicy();
+            ReadPreferences();
+            Require(cache.Policy.Automatic && cache.Policy.RenderBefore == 0 && cache.Policy.RenderAfter == 0 &&
+                cache.Policy.BeforeCount == 3 && cache.Policy.AfterCount == 3, "Saved render counts");
+            for (int i = 0; i < 3; i++) cache.Policy.Observe(360);
+            Require(cache.Before == 45 && cache.After == 30 && cache.Policy.RenderAfter == 0 &&
+                cache.Policy.RenderBefore == 0, "Slow storage expanded the render window");
+            Reset(new List<Photo>(), -1, false);
+            Require(cache.LoadedCount == 0 && cache.Ready == 0, "Read-ahead cache retained after reset");
+            File.WriteAllLines(Path.Combine(directory, "display.txt"), new[] { "0", "1", "0", "7", "11", "0", "0" });
+            ReadPreferences();
+            Require(cache.Policy.RenderBefore == 7 && cache.Policy.RenderAfter == 11, "Upgrade from previous preferences");
+            ApplyPreload(new PreloadPolicy());
+            Console.WriteLine("Independent preload, cached promotion, zero render radius, comparison and saved settings passed.");
+        }
+
+        async Task CheckColdNavigation(string[] files)
+        {
+            // No speculative work. All key presses run before the dispatcher can publish a decode.
+            cache.Policy = new PreloadPolicy(0, 0);
+            var list = files.Select(f => new Photo(f)).ToList();
+            Reset(list, 0, false);
+            await Until(() => Current.Original != null, "Cold start");
+            var first = picture.Source;
+            string name = filename.Text;
+            Move(1);
+            Move(1);
+            Require(TargetIndex == 2 && Pending != list[2] && picture.Source == first && Current == list[0] && filename.Text == name,
+                "A cold move cleared the old frame or advanced its metadata");
+            Rate(5);
+            Require(list.All(p => p.Revision == 0), "Rating recorded between frames");
+            Move(-1);
+            Move(-1);
+            Require(Pending == null && Current == list[0] && picture.Source == first, "Cancelled move lost the frame");
+            Move(1);
+            Move(1);
+            Move(-1);
+            await Until(() => Current == list[1] && Pending == null, "Cold reversal");
+            Require(picture.Source == Current.Original && Current.Original != null && cache.Ready == 1 &&
+                list[0].Original == null && graph.Tag == Current, "A stale result replaced the target");
+            var seen = new List<int>();
+            EventHandler capture = delegate
+            {
+                if (picture.Source == Current.Original && Current.Original != null &&
+                    (seen.Count == 0 || seen.Last() != index)) seen.Add(index);
+            };
+            CompositionTarget.Rendering += capture;
+            try
+            {
+                for (int i = 0; i < 5; i++) Move(1);
+                await Until(() => !Navigating && seen.LastOrDefault() == 6, "Render all queued steps");
+                Require(seen.Where(n => n != 1).SequenceEqual(new[] { 2, 3, 4, 5, 6 }), "Skipped an uncached photo");
+                for (int i = 0; i < 5; i++) Move(-1);
+                await Until(() => !Navigating && seen.LastOrDefault() == 1, "Render reverse steps");
+                Require(seen.Skip(seen.IndexOf(6)).SequenceEqual(new[] { 6, 5, 4, 3, 2, 1 }), "Reverse order");
+            }
+            finally { CompositionTarget.Rendering -= capture; }
+            Move(1);
+            Move(1);
+            StopNavigation();
+            await Task.Delay(275);
+            Require(!Navigating && Current == list[1], "Stopped navigation resumed");
+            TogglePane(2);
+            await Until(() => list[2].Original != null, "Cold comparison");
+            var old = ActivePane.PhotoView.Source;
+            Move(1);
+            Require(TargetIndex == 3 && ActivePane.PhotoView.Source == old, "Comparison blinked");
+            await Until(() => Current == list[3], "Cold comparison move");
+            Require(ActivePane.PhotoView.Source == Current.Original && list[2].Original != null, "Wrong comparison frame");
+            Select(index);
+            ToggleHdr();
+            Move(1);
+            await Until(() => Current == list[4] && scanning == null, "HDR transition");
+            Require(hdrPhotos.ContainsKey(Current) && picture.Source == Current.Original, "SDR JPEG changed after HDR probe");
+            ToggleHdr();
+            Move(1);
+            Reset(new List<Photo>(), -1, false);
+            Require(Pending == null && picture.Source == null, "Cold selection survived reset");
+            cache.Policy = new PreloadPolicy();
+            Console.WriteLine("Cold frame hold, rating lock, reversal, comparison, HDR and reset passed.");
+        }
+
+        async Task CheckLoadingBar(string file)
+        {
+            // Deterministic slow reads without touching a real device.
+            byte[] bytes = File.ReadAllBytes(file);
+            using (var gate = new System.Threading.ManualResetEventSlim(false))
+            {
+                var first = new Photo(file);
+                var slow = new Photo(@"camera\delayed.jpg", null, "slow", delegate
+                {
+                    gate.Wait(15000);
+                    return bytes;
+                });
+                var batch = new List<Photo> { first, slow };
+                try
+                {
+                    cache.Policy = new PreloadPolicy(1, 1);
+                    Reset(batch, 0, false);
+                    await Until(() => first.Original != null, "Load first frame");
+                    await Task.Delay(550);
+                    Require(!loadTrack.IsVisible && !loadDelay.IsEnabled, "Preloading showed a progress bar");
+                    Move(1);
+                    await Until(() => Pending == slow, "Wait for uncached neighbor");
+                    Require(!loadTrack.IsVisible && picture.Source == first.Original, "Fast-path flash");
+                    await Until(() => loadTrack.IsVisible, "Slow step should show progress");
+                    Require(!loadTrack.IsHitTestVisible && picture.Source == first.Original, "Overlay intercepted input");
+                    Move(-1);
+                    Require(!loadTrack.IsVisible && !loadDelay.IsEnabled && !Navigating, "Progress after reversal");
+                    Select(1);
+                    var added = new Photo(file);
+                    MergeLibrary(new List<Photo> { first, added, slow });
+                    Require(Pending == slow && TargetIndex == 2, "Merge redirected a direct selection");
+                    await Task.Delay(550);
+                    Require(!loadTrack.IsVisible && !loadDelay.IsEnabled, "Direct selection showed progress");
+                    Select(1);
+                    await Until(() => Current == added, "Select inserted photo");
+                    Move(1);
+                    await Until(() => loadTrack.IsVisible, "Second wait");
+                    var inserted = new Photo(file);
+                    MergeLibrary(new List<Photo> { first, added, inserted, slow });
+                    await Until(() => Current == inserted && !Navigating, "Resolve pending step after insertion");
+                    Require(!loadTrack.IsVisible && !loadDelay.IsEnabled, "Stale wait after merge");
+                    Move(1);
+                    await Until(() => loadTrack.IsVisible, "Wait for delayed frame after merge");
+                    gate.Set();
+                    await Until(() => Current == slow && !Navigating, "Release delayed frame");
+                    Require(!loadTrack.IsVisible && !loadShift.HasAnimatedProperties && picture.Source == slow.Original,
+                        "Progress persisted after swap");
+                    Move(-1);
+                    await Until(() => Current == inserted, "Warm step");
+                    Require(!loadTrack.IsVisible && !loadDelay.IsEnabled, "Warm navigation showed progress");
+                }
+                finally { gate.Set(); }
+            }
+            cache.Policy = new PreloadPolicy();
+            Reset(new List<Photo>(), -1, false);
+            Console.WriteLine("No import / preload / direct-selection bar. Slow arrows, reversal, cleanup passed.");
+        }
+
+        void CheckBusyClose()
+        {
+            var window = new Viewer(directory)
+            {
+                ShowInTaskbar = false, ShowActivated = false, Width = 600, Height = 400,
+                WindowStartupLocation = WindowStartupLocation.Manual, Left = -20000, Top = -20000
+            };
+            int closed = 0;
+            window.Closed += delegate { closed++; };
+            window.Show();
+            try
+            {
+                window.busy = true;
+                window.Close();
+                window.Close();
+                Require(closed == 0 && window.closeRequested && window.message.IsVisible, "Close lost during batch write");
+                window.busy = false;
+                Require(window.ResumeClose() && closed == 1 && !window.closeRequested, "Deferred close did not run once");
+            }
+            finally
+            {
+                window.busy = false;
+                if (closed == 0) window.Close();
+            }
+            Console.WriteLine("Busy close waits for writes and resumes once.");
         }
 
         void CheckUpdates(string folder)
@@ -249,10 +692,10 @@ namespace Luce
         {
             cache.Policy = new PreloadPolicy(1, 2);
             Select(2);
-            Require(photos.Where(p => p.Preview != null).SequenceEqual(photos.Skip(1).Take(4)), "Asymmetric cache eviction");
+            Require(photos.Where(p => p.Original != null).SequenceEqual(photos.Skip(1).Take(4)), "Asymmetric cache eviction");
             cache.Policy = new PreloadPolicy(0, 0);
             Plan();
-            Require(photos.Count(p => p.Preview != null) == 1 && Current.Preview != null, "Zero-radius cache");
+            Require(photos.Count(p => p.Original != null) == 1 && Current.Original != null, "Zero-radius cache");
             Rate(5);
             var button = tools.Children.OfType<Button>().Single(b => Equals(b.ToolTip, "按星级分组"));
             Require(button.IsVisible && Equals(play.ToolTip, "播放或暂停照片  F5"), "Toolbar actions");
@@ -273,12 +716,14 @@ namespace Luce
             ClosePanel(false);
             var raw = Path.ChangeExtension(files[0], ".NEF");
             var broken = files[0] + ".broken.jpg";
+            var tiff = files[0] + ".broken.tif";
             try
             {
                 File.WriteAllBytes(raw, new byte[4]);
                 File.WriteAllBytes(broken, new byte[4]);
+                File.WriteAllBytes(tiff, new byte[] { 73, 73, 42, 0, 8, 0, 0, 0, 0, 0 });
                 Rating.Save(raw, 4);
-                var cold = new[] { raw, broken, raw + ".missing.jpg", files[2], files[2] }
+                var cold = new[] { raw, broken, tiff, raw + ".missing.jpg", files[2], files[2] }
                     .Select(p => new RatingStack.Entry(new Photo(p))).ToArray();
                 var groups = RatingStack.Collect(cold, System.Threading.CancellationToken.None);
                 Require(groups.Sum(g => g.Count) == 2 && groups[4].Paths.SequenceEqual(new[] { raw, Rating.Sidecar(raw), files[2] }),
@@ -286,12 +731,13 @@ namespace Luce
             }
             finally
             {
+                File.Delete(tiff);
                 File.Delete(broken);
                 File.Delete(Rating.Sidecar(raw));
                 File.Delete(raw);
             }
             Open(files[0], files[1]);
-            await Until(() => opening == null && Current.Preview != null, "Small replacement list");
+            await Until(() => opening == null && Current.Original != null, "Small replacement list");
             ToggleStacks();
             await Until(() => grouping == null, "Rebuilding group snapshot");
             Require(cache.Before == 0 && cache.After == 0 && fields.Children.OfType<Grid>()
@@ -299,7 +745,7 @@ namespace Luce
             ClosePanel(false);
             cache.Policy = new PreloadPolicy();
             Open(files);
-            await Until(() => opening == null && photos.All(p => p.Preview != null && p.Bins != null), "Restore test collection");
+            await Until(() => opening == null && photos.All(p => p.Original != null && p.Bins != null), "Restore test collection");
             Console.WriteLine("Custom preloading, drag payload, XMP, rating updates and session isolation passed.");
         }
 
@@ -315,24 +761,26 @@ namespace Luce
             {
                 foreach (var path in files) File.Copy("windows/Assets/cover.jpg", path);
                 Open(b, a, a + Path.DirectorySeparatorChar, Path.Combine(rootPath, "missing"));
-                await Until(() => opening == null && photos.All(p => p.Preview != null), "Multi-folder preload");
+                await Until(() => opening == null && photos.All(p => p.Original != null), "Multi-folder preload");
                 Require(MultipleFolders && photos.Select(p => p.FileName).SequenceEqual(files.Skip(1)),
                     "Folder names before file names, natural order, path deduplication");
                 Move(1);
                 Move(1);
-                Require(Current.FileName == files[3] && Current.Preview != null, "Forward across a folder boundary");
+                await Until(() => !Navigating, "Forward folder transition");
+                Require(Current.FileName == files[3] && Current.Original != null, "Forward across a folder boundary");
                 root.UpdateLayout();
                 Require(Equals(folderAddress.ToolTip, b) && folderAddress.Text.EndsWith("拍摄10"), "Wrong folder address");
                 Move(-1);
+                await Until(() => !Navigating, "Reverse folder transition");
                 Require(Current.FileName == files[2] && Equals(folderAddress.ToolTip, a), "Back across a folder boundary");
                 Select(0);
                 Rate(4);
                 Zoom(1, null);
-                await Until(() => cache.Detail(Current) != null && !renderingZoom, "Original before merge");
+                await Until(() => Current.Original != null && !renderingZoom, "Original before merge");
                 var current = Current;
                 var sharp = picture.Source;
                 OpenDropped(new[] { c, a }, false);
-                await Until(() => opening == null && photos.All(p => p.Preview != null), "Add a different parent folder");
+                await Until(() => opening == null && photos.All(p => p.Original != null), "Add a different parent folder");
                 Require(photos.Select(p => p.FileName).SequenceEqual(files) && index == 1 && Current == current &&
                     picture.Source == sharp && ZoomFactor() == 1 && Current.Stars == 4, "Merge lost selection, zoom or original");
                 await ratings.DrainAsync();
@@ -346,7 +794,7 @@ namespace Luce
                 Require(rows.Length == 3 && menu.IsOpen, "Folder menu");
                 ((Button)rows[0].Children[1]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Require(!menu.IsOpen && Current == current && photos.Count == 4 && File.Exists(files[0]), "Remove only from view");
-                await Until(() => photos.All(p => p.Preview != null), "Reload after removal");
+                await Until(() => photos.All(p => p.Original != null), "Reload after removal");
                 TogglePane(2);
                 Activate(panes[1]);
                 Require(Equals(folderAddress.ToolTip, b), "Active comparison folder");
@@ -415,11 +863,19 @@ namespace Luce
             Require(applied && target.Stars == 3, "Current suggestion");
             Rate(2);
             Open(folder);
-            await Until(() => opening == null && Current != target && photos.All(p => p.Preview != null), "Reopening folder");
+            await Until(() => opening == null && Current != target && photos.All(p => p.Original != null), "Reopening folder");
             Require(Current.Stars == 2, "Folder switch lost a pending rating");
 
             int errors = 0;
             var queue = new RatingQueue((photo, error) => errors++);
+            var rejected = new Photo(Path.Combine(folder, "rejected.nef"));
+            rejected.Apply(new PhotoData { Rejected = true });
+            rejected.Inspection = new Loaded { Data = new PhotoData() };
+            var conflict = new Candidate(rejected) { Result = new Verdict { Stars = 5 } };
+            var checkedFile = false;
+            Require(!conflict.CanApply, "Unrated preview bypassed a known rejection");
+            bool wrote = await queue.ApplySuggestionAsync(rejected, 5, 0, delegate { checkedFile = true; return false; });
+            Require(!wrote && !checkedFile && rejected.Rejected, "Rejected photo reached the suggestion writer");
             var missing = new Photo(Path.Combine(folder, "missing.jpg"));
             missing.Apply(new PhotoData { Stars = 2 });
             queue.Set(missing, 4);
@@ -437,7 +893,7 @@ namespace Luce
             var request = await Task.Run(() => new Candidate(item).Encode());
             Require(request.StartsWith("data:image/jpeg;base64,"), "Review image format");
             Require(original.SequenceEqual(File.ReadAllBytes(item.FileName)), "Encoding modified the source");
-            await Until(() => item.ExactBins, "Full-resolution histogram");
+            await Until(() => item.Bins != null, "Full-resolution histogram");
             Require(item.Bins.Sum() == 3 * item.Data.W * item.Data.H, "Histogram pixel count");
         }
 
@@ -456,6 +912,19 @@ namespace Luce
                 "Histogram must stay in the top right of its viewport");
         }
 
+        byte[] RenderFit()
+        {
+            root.UpdateLayout();
+            int width = (int)Math.Ceiling(canvas.ActualWidth * Dpi);
+            int height = (int)Math.Ceiling(canvas.ActualHeight * Dpi);
+            var frame = new RenderTargetBitmap(width, height, 96 * Dpi, 96 * Dpi, PixelFormats.Pbgra32);
+            frame.Render(canvas);
+            var pixels = new byte[width * height * 4];
+            frame.CopyPixels(pixels, width * 4, 0);
+            Require(pixels.Any(v => v != 0), "Empty frame");
+            return pixels;
+        }
+
         async Task CheckSingleZoom()
         {
             root.UpdateLayout();
@@ -464,14 +933,15 @@ namespace Luce
             var transform = picture.RenderTransform;
             var centre = new Point(canvas.ActualWidth / 2, canvas.ActualHeight / 2);
             var before = ZoomFactor();
+            var firstPaint = RenderFit();
             for (int n = 0; n < 16; n++) Zoom(ZoomFactor() * WheelStep(15), centre);
             Require(Math.Abs(ZoomFactor() - before * WheelStep(240)) < .0001, "Fractional wheel deltas");
             await Until(() => !renderingZoom, "Single motion did not finish");
             Require(picture.RenderTransform == transform && GraphBounds(graph) == initial, "Zoom moved the histogram");
             Zoom(1, centre);
-            await Until(() => !renderingZoom && cache.Detail(Current) != null, "Single detail decode");
+            await Until(() => !renderingZoom && Current.Original != null, "Single detail decode");
             var sharp = picture.Source;
-            var reference = Decoder.Thumbnail(cache.Detail(Current));
+            var reference = Decoder.Thumbnail(Current.Original);
             var tile = Current.Thumb;
             int stride = reference.PixelWidth * 4;
             var expected = new byte[stride * reference.PixelHeight];
@@ -481,7 +951,7 @@ namespace Luce
             Require(Current.OriginalThumb && tile.PixelWidth == reference.PixelWidth &&
                 tile.PixelHeight == reference.PixelHeight && expected.SequenceEqual(actual), "Filmstrip differs from original");
             var matrix = picture.RenderTransform.Value;
-            Require(cache.Detail(Current).PixelWidth == Current.Data.W && cache.Detail(Current).PixelHeight == Current.Data.H &&
+            Require(Current.Original.PixelWidth == Current.Data.W && Current.Original.PixelHeight == Current.Data.H &&
                 Math.Abs(matrix.M11 * Dpi - 1) < 1e-7 && Math.Abs(matrix.M22 * Dpi - 1) < 1e-7 &&
                 Math.Abs(matrix.OffsetX * Dpi - Math.Round(matrix.OffsetX * Dpi)) < 1e-7 &&
                 Math.Abs(matrix.OffsetY * Dpi - Math.Round(matrix.OffsetY * Dpi)) < 1e-7, "1:1 pixel alignment");
@@ -492,15 +962,19 @@ namespace Luce
                 "Panning must move only the photo");
             Fit();
             await Until(() => !renderingZoom, "Fit did not settle");
+            Require(RenderFit().SequenceEqual(firstPaint), "Fit pixels changed after zooming");
             Zoom(1, centre);
             await Until(() => !renderingZoom, "Second zoom did not settle");
-            Require(picture.Source == sharp && cache.Detail(Current) == sharp && GraphBounds(graph) == initial,
+            Require(picture.Source == sharp && Current.Original == sharp && GraphBounds(graph) == initial,
                 "Fit then zoom should reuse the sharp bitmap");
             Require(RenderOptions.GetBitmapScalingMode(picture) == BitmapScalingMode.HighQuality, "Final sampling quality");
             var old = Current;
             Move(1);
-            Require(cache.Detail(old) == null && !renderingZoom, "Navigation retained the old detail");
+            await Until(() => !Navigating, "Leaving zoom");
+            Require(old.Original == sharp && picture.Source == Current.Original && !renderingZoom,
+                "Navigation dropped a cached original or switched to a thumbnail");
             Move(-1);
+            await Until(() => !Navigating, "Return from zoom");
             Console.WriteLine("Early navigation, EXIF, fractional zoom, fixed histogram and detail reuse passed.");
         }
 
@@ -625,24 +1099,24 @@ namespace Luce
             Require(panes[1].Ratio == 1, "Independent zoom affected a neighbour");
             ZoomPanes(first, 12, null, true);
             Require(panes.All(p => p.Ratio > 1), "Linked zoom");
-            await Until(() => panes.All(p => cache.Detail(photos[p.Index]) != null), "Full-resolution detail");
+            await Until(() => panes.All(p => photos[p.Index].Original != null), "Full-resolution detail");
             foreach (var p in panes)
             {
                 var item = photos[p.Index];
-                Require(cache.Detail(item).PixelWidth == item.Data.W && cache.Detail(item).PixelHeight == item.Data.H,
+                Require(item.Original.PixelWidth == item.Data.W && item.Original.PixelHeight == item.Data.H,
                     "Comparison silently downscaled an original");
             }
-            var sharp = cache.Detail(Current);
+            var sharp = Current.Original;
             ZoomPanes(first, 1, null, false);
             await Until(() => !renderingZoom, "Comparison zoom did not settle");
             Require(first.PhotoView.Source == sharp && panes[1].Ratio > 1, "Zoom out discarded detail too early");
             Require(panes.Select(p => GraphBounds(p.Graph)).SequenceEqual(frames), "Linked zoom moved histograms");
             ZoomPanes(first, 12, null, false);
             Require(first.PhotoView.Source == sharp, "Lost detail on quick reversal");
-            releaseDetail.Interval = TimeSpan.FromMilliseconds(150);
             ZoomPanes(first, 1, null, false);
-            await Until(() => !renderingZoom && cache.Detail(Current) == null, "Eviction after zoom-out grace period");
-            Require(first.PhotoView.Source == Current.Preview && panes[1].Ratio > 1, "Release only the affected pane");
+            await Until(() => !renderingZoom, "Comparison fit did not settle");
+            Require(first.PhotoView.Source == sharp && Current.Original == sharp && panes[1].Ratio > 1,
+                "Comparison fit replaced an original or changed a neighbour");
             while (Comparing)
             {
                 var removed = panes[0];

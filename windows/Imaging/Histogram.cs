@@ -15,10 +15,15 @@ namespace Luce
         // Keep three 256-bin channels in source space, independent of the monitor profile.
         public static int[] Measure(BitmapSource source, CancellationToken token = default(CancellationToken))
         {
-            bool opaque = source.Format == PixelFormats.Bgr32;
-            if (!opaque && source.Format != PixelFormats.Bgra32)
+            // WIC JPEGs and LibRaw already expose packed BGR/RGB. Count their
+            // actual samples without converting another full frame to BGRA.
+            bool rgb = source.Format == PixelFormats.Rgb24;
+            int step = rgb || source.Format == PixelFormats.Bgr24 ? 3 : 4;
+            bool alpha = step == 4 && source.Format != PixelFormats.Bgr32;
+            if (alpha && source.Format != PixelFormats.Bgra32)
                 source = new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
-            int stride = source.PixelWidth * 4;
+            int stride = source.PixelWidth * step;
+            int first = rgb ? 0 : 512, last = 512 - first;
             const int stripSize = 256 * 1024;
             int rows = Math.Max(1, stripSize / stride);
             if (strip == null) strip = new byte[stripSize];
@@ -29,12 +34,12 @@ namespace Luce
                 token.ThrowIfCancellationRequested();
                 int height = Math.Min(rows, source.PixelHeight - y);
                 source.CopyPixels(new Int32Rect(0, y, source.PixelWidth, height), pixels, stride, 0);
-                for (int i = 0; i < height * stride; i += 4)
+                for (int i = 0; i < height * stride; i += step)
                 {
-                    if (!opaque && pixels[i + 3] == 0) continue;
-                    bins[pixels[i + 2]]++;
+                    if (alpha && pixels[i + 3] == 0) continue;
+                    bins[last + pixels[i + 2]]++;
                     bins[256 + pixels[i + 1]]++;
-                    bins[512 + pixels[i]]++;
+                    bins[first + pixels[i]]++;
                 }
             }
 
@@ -50,16 +55,16 @@ namespace Luce
             return Measure(frame, token);
         }
 
-        public static int[] ReadFull(string path, CancellationToken token)
+        public static int[] ReadFull(string path, CancellationToken token, byte[] bytes = null)
         {
-            using (var file = new PhotoStream(path))
+            using (var file = new PhotoStream(path, bytes: bytes))
             {
                 if (!Photo.IsRaw(path)) return ReadPixels(file, token);
                 if (RawPreview.Supports(path))
                 {
                     var preview = RawPreview.Find(path, file);
                     if (preview != null)
-                        using (var jpg = new PhotoStream(path, preview.Offset, preview.Length))
+                        using (var jpg = new PhotoStream(path, preview.Offset, preview.Length, bytes))
                             return ReadPixels(jpg, token);
                 }
 

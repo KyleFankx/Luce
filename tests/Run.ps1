@@ -7,6 +7,10 @@ try {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     & .\.build\Regression.exe
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    & .\windows\Build.ps1 -Out .build\ImagingChecks.exe -Harness tests\ImagingChecks.cs
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    & .\.build\ImagingChecks.exe
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     if ($RawSamples) {
         & .\windows\Build.ps1 -Out .build\RawChecks.exe -Harness tests\RawChecks.cs
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

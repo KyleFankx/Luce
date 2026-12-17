@@ -14,10 +14,15 @@ namespace Luce
         bool hdr;
         Button hdrButton;
         readonly Dictionary<Photo, GainMap> hdrPhotos = new Dictionary<Photo, GainMap>();
+        bool NeedsHdr(Photo photo)
+        {
+            return hdr && Rating.IsJpeg(photo.FileName) && !hdrPhotos.ContainsKey(photo);
+        }
+
         void TrimHdr()
         {
             if (hdrPhotos.Count == 0) return;
-            foreach (var item in hdrPhotos.Keys.Where(p => !hdr || (p != Current && !panes.Any(q => photos[q.Index] == p))).ToArray())
+            foreach (var item in hdrPhotos.Keys.Where(p => !hdr || (p != Current && p != Pending && !panes.Any(q => photos[q.Index] == p))).ToArray())
                 hdrPhotos.Remove(item);
         }
 
@@ -115,8 +120,13 @@ namespace Luce
                 showGraph = true;
             hdrButton.Background = hdr ? Subtle : Brushes.Transparent;
             hdrButton.Content = Label("HDR", 11, hdr ? White : Dim);
-            Plan();
-            RefreshImage();
+            if (!hdr && Pending != null && Pending.Original != null)
+                Present(pendingIndex, pendingPane);
+            else
+            {
+                Plan();
+                RefreshImage();
+            }
             UpdatePreviewControls();
         }
 
@@ -242,8 +252,8 @@ namespace Luce
                 if (p == null || bins == null || image.ActualWidth <= 0) return;
                 int count = hdr ? 512 : 256, stride = bins.Length / 3;
                 int level = Math.Max(0, Math.Min(count - 1, (int)(e.GetPosition(image).X * count / image.ActualWidth)));
-                string source = stride == 512 ? "增益图 · SDR 色调映射" : p.Inspection != null ? "RAW 解码" :
-                    p.ExactBins ? (p.Data != null && p.Data.Embedded ? "机内 JPEG" : "全分辨率") : p.ScanFailed ? "仅预览" : "预览";
+                string source = stride == 512 ? "增益图 · SDR 色调映射" : p.Data != null && p.Data.Sensor ? "RAW 解码" :
+                    p.Data != null && p.Data.Embedded ? "机内 JPEG" : "全分辨率";
                 string label = level < 256 ? "色阶 " + level : "+" + ((level - 256) / 64.0).ToString("0.00") + " EV";
                 string stats = level < stride ? "R  " + bins[level] + "    G  " + bins[level + stride] + "    B  " + bins[level + stride * 2] : "未读取到 HDR 增益数据";
                 frame.ToolTip = source + "    ·    " + label + "\n" + stats + "\n单击切换通道，右键隐藏";
@@ -261,7 +271,7 @@ namespace Luce
             frame.Tag = photo;
             frame.Update(bins, channel, hdr);
             frame.Headroom.Foreground = gain == null ? Dim : White;
-            frame.Headroom.Text = gain == null && photo != null && hdrPhotos.ContainsKey(photo) ? "HDR —" : "HDR";
+            frame.Headroom.Text = gain == null && photo != null && !NeedsHdr(photo) ? "HDR —" : "HDR";
             frame.Visibility = bins != null ? Visibility.Visible : Visibility.Collapsed;
         }
     }

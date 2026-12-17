@@ -326,6 +326,7 @@ namespace Luce
             Arrow(false);
             Arrow(true);
             Place(photoArea, board);
+            BuildLoadingBar();
             board.SizeChanged += delegate
             {
                 ArrangePanes(false);
@@ -600,7 +601,7 @@ namespace Luce
                 if (!openPhoto.IsVisible) PhotoMenuItems(items);
                 if (RawPreview.Supports(Current.FileName))
                     add("file-image", RawCommand, KeyHint("raw"), InspectRaw);
-                if (!favorite.IsVisible)
+                if (!Current.IsCamera && !favorite.IsVisible)
                     add("heart", "收藏", KeyHint("favorite"), ToggleFavorite);
                 if (!rotateButton.IsVisible)
                     add("rotate-ccw", "向左旋转预览", KeyHint("rotate"), Rotate);
@@ -610,20 +611,23 @@ namespace Luce
                     add("expand", "全屏", KeyHint("screen"), Fullscreen);
                 if (!fitButton.IsVisible)
                     add("scan", "适应窗口", KeyHint("fit"), Fit);
-                if (reviewButton.Visibility != Visibility.Visible)
+                if (!Current.IsCamera && reviewButton.Visibility != Visibility.Visible)
                     add("image", "AI 审片", KeyHint("review"), Review);
                 add("images", Comparing ? "退出对比" : "与下一张对比", KeyHint("compare"), CompareNext);
                 add("panels-top-left", showGraph ? "隐藏直方图" : "显示直方图", KeyHint("graph"), ToggleGraph);
                 add("scan", hdr ? "关闭 HDR 预览" : "开启 HDR 预览", KeyHint("hdr"), ToggleHdr);
                 add("layers", "切换直方图通道", KeyHint("channel"), CycleGraph);
-                add("image", "压缩导出…", KeyHint("save"), Compress);
-                add("copy", "复制照片", KeyHint("copy"), Copy);
-                add("share-2", "分享", "", Share);
-                add("printer", "打印", KeyHint("print"), Print);
-                add("external-link", "打开方式", "", OpenWith);
-                add("folder", "在文件夹中显示", KeyHint("reveal"), Reveal);
-                add("trash-2", "移到回收站", KeyHint("delete"), Recycle);
-                add("star", "清除评分", KeyHint("star0"), delegate { Rate(0); });
+                if (!Current.IsCamera)
+                {
+                    add("image", "压缩导出…", KeyHint("save"), Compress);
+                    add("copy", "复制照片", KeyHint("copy"), Copy);
+                    add("share-2", "分享", "", Share);
+                    add("printer", "打印", KeyHint("print"), Print);
+                    add("external-link", "打开方式", "", OpenWith);
+                    add("folder", "在文件夹中显示", KeyHint("reveal"), Reveal);
+                    add("trash-2", "移到回收站", KeyHint("delete"), Recycle);
+                    add("star", "清除评分", KeyHint("star0"), delegate { Rate(0); });
+                }
             }
 
             add("settings-2", "设置", KeyHint("settings"), Settings);

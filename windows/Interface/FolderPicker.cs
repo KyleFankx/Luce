@@ -9,23 +9,23 @@ namespace Luce
         void OpenFolder()
         {
             var paths = ChooseFolders("打开文件夹（可多选）", true);
-            if (paths.Length > 0) Open(paths);
+            if (paths.Length > 0) LoadLibrary(paths, LibraryAction.Open);
         }
 
         void AddFolders()
         {
             var paths = ChooseFolders("添加文件夹（可多选）", true);
-            if (paths.Length > 0) AddPaths(paths);
+            if (paths.Length > 0) AddSources(paths);
         }
 
         // Export always has exactly one destination.
         string ChooseFolder()
         {
             var paths = ChooseFolders("选择导出文件夹", false);
-            return paths.Length == 0 ? null : paths[0];
+            return paths.Length == 0 ? null : paths[0].Path;
         }
 
-        string[] ChooseFolders(string title, bool multiple)
+        LibrarySource[] ChooseFolders(string title, bool multiple)
         {
             Stop();
             try
@@ -35,38 +35,40 @@ namespace Luce
             catch (Exception e)
             {
                 Error("无法打开文件夹", e);
-                return new string[0];
+                return new LibrarySource[0];
             }
         }
     }
 
     static class FolderPicker
     {
-        const uint PickFolders = 0x20, FileSystem = 0x40, AllowMultiSelect = 0x200;
-        const uint PathMustExist = 0x800, FileMustExist = 0x1000, FileSystemPath = 0x80058000;
+        const uint PickFolders = 0x20, FileSystem = 0x40, AllShellItems = 0x80, AllowMultiSelect = 0x200;
+        const uint PathMustExist = 0x800, FileMustExist = 0x1000;
         const int Cancelled = unchecked((int)0x800704C7);
+        // Include virtual MTP/PTP folders only when browsing, never for export.
+        internal const uint BrowseOptions = PickFolders | AllShellItems | AllowMultiSelect;
+        internal const uint ExportOptions = PickFolders | FileSystem | PathMustExist | FileMustExist;
 
-        public static string[] Show(IntPtr owner, string title, bool multiple)
+        public static LibrarySource[] Show(IntPtr owner, string title, bool multiple)
         {
             var dialog = (IFileOpenDialog)new FolderDialog();
             IShellItemArray items = null;
             try
             {
-                dialog.SetOptions(PickFolders | FileSystem | PathMustExist | FileMustExist |
-                    (multiple ? AllowMultiSelect : 0u));
+                dialog.SetOptions(multiple ? BrowseOptions : ExportOptions);
                 dialog.SetTitle(title);
                 int hr = dialog.Show(owner);
-                if (hr == Cancelled) return new string[0];
+                if (hr == Cancelled) return new LibrarySource[0];
                 Marshal.ThrowExceptionForHR(hr);
                 dialog.GetResults(out items);
                 uint count;
                 items.GetCount(out count);
-                var paths = new string[count];
+                var paths = new LibrarySource[count];
                 for (uint i = 0; i < count; i++)
                 {
                     IShellItem item;
                     items.GetItemAt(i, out item);
-                    try { item.GetDisplayName(FileSystemPath, out paths[i]); }
+                    try { paths[i] = LibrarySource.FromItem(item, multiple); }
                     finally { Marshal.ReleaseComObject(item); }
                 }
                 return paths;
@@ -121,14 +123,6 @@ namespace Luce
             void GetAttributes();
             void GetCount(out uint count);
             void GetItemAt(uint index, out IShellItem item);
-        }
-
-        [ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-        interface IShellItem
-        {
-            void BindToHandler();
-            void GetParent();
-            void GetDisplayName(uint format, [MarshalAs(UnmanagedType.LPWStr)] out string name);
         }
     }
 }

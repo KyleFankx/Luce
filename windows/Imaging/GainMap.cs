@@ -92,7 +92,7 @@ namespace Luce
                 int start = prefix.IndexOf("<x:xmpmeta", StringComparison.Ordinal);
                 file.Position = first + 3;
                 if (start < 0 || end < start || start > 4096) continue;
-                var xml = XElement.Parse(prefix.Substring(start, end + 12 - start));
+                var xml = XmpDocument.Parse(Encoding.UTF8.GetBytes(prefix.Substring(start, end + 12 - start))).Root;
                 if (!xml.DescendantsAndSelf().Any(x => x.Attributes().Any(a => a.IsNamespaceDeclaration && (a.Value == "http://ns.adobe.com/hdr-gain-map/1.0/" || a.Value == "http://ns.apple.com/HDRGainMap/1.0/")))) continue;
                 var result = new GainMap();
                 result.Parse(xml);
@@ -190,15 +190,15 @@ namespace Luce
             }
 
             output.Freeze();
-            Preview = Decoder.Orient(colors.Convert(output, profile, new PhotoData { ExifColor = data.ExifColor }), data.Orientation);
-            Preview.Freeze();
+            var oriented = Decoder.Orient(output, data.Orientation);
+            Preview = Decoder.Prepare(colors.Convert(oriented, profile, new PhotoData { ExifColor = data.ExifColor }), true);
             map = null;
         }
 
-        internal static GainMap Read(Photo item, ColorPipeline colors, CancellationToken token)
+        internal static GainMap Read(Photo item, ColorPipeline colors, CancellationToken token, byte[] bytes = null)
         {
             if (!Rating.IsJpeg(item.FileName)) return null;
-            using (var file = new PhotoStream(item.FileName))
+            using (var file = new PhotoStream(item.FileName, bytes: bytes ?? item.CameraBytes()))
             {
                 var gain = Find(file, token);
                 if (gain == null) return null;

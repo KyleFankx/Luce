@@ -1,6 +1,7 @@
 /.build/
 /dist/
 /memory/
+/AGENTS.md
 /.codex/
 /.vs/
 /.idea/

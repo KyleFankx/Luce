@@ -1,6 +1,8 @@
 using System;
 using System.IO;
 using System.Text;
+using System.Threading.Tasks;
+using System.Windows;
 using System.Runtime.InteropServices;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -66,7 +68,7 @@ namespace Luce
                     try
                     {
                         var to = new ColorContext(new Uri(Monitor));
-                        return new WriteableBitmap(new ColorConvertedBitmap(pixels, from, to, PixelFormats.Bgra32));
+                        return Transform(pixels, from, to);
                     }
                     catch (Exception)
                     {
@@ -74,13 +76,59 @@ namespace Luce
                     }
                 }
 
-                return new WriteableBitmap(new ColorConvertedBitmap(pixels, from, Input(1), PixelFormats.Bgra32));
+                return Transform(pixels, from, Input(1));
             }
             catch (Exception)
             {
                 data.ColorName = "颜色转换失败 · 原始预览";
                 return pixels;
             }
+        }
+
+        static BitmapSource Transform(BitmapSource pixels, ColorContext from, ColorContext to)
+        {
+            // Bound temporary input copies to 256 MiB per decoder, even for BGR32.
+            long area = (long)pixels.PixelWidth * pixels.PixelHeight;
+            int parts = Math.Min(8, Environment.ProcessorCount / 3);
+            if (parts >= 3 && area >= 16000000 && area <= 64000000 && pixels.PixelHeight >= parts &&
+                pixels.IsFrozen && (pixels.Format == PixelFormats.Bgr32 || pixels.Format == PixelFormats.Bgr24))
+            {
+                try { return ConvertBands(pixels, from, to, parts); }
+                catch (AggregateException error)
+                {
+                    System.Diagnostics.Trace.TraceWarning("Retrying ICC conversion: " + error.GetBaseException().Message);
+                }
+            }
+            return new WriteableBitmap(new ColorConvertedBitmap(pixels, from, to, PixelFormats.Bgra32));
+        }
+
+        // Each worker runs the same WIC transform on disjoint rows, without resampling.
+        internal static BitmapSource ConvertBands(BitmapSource pixels, ColorContext from, ColorContext to, int parts)
+        {
+            int w = pixels.PixelWidth, h = pixels.PixelHeight;
+            var output = new WriteableBitmap(w, h, pixels.DpiX, pixels.DpiY, PixelFormats.Bgra32, null);
+            output.Lock();
+            try
+            {
+                IntPtr buffer = output.BackBuffer;
+                int stride = output.BackBufferStride;
+                Parallel.For(0, parts, i =>
+                {
+                    int y = (int)((long)i * h / parts);
+                    int rows = (int)((long)(i + 1) * h / parts) - y;
+                    var area = new Int32Rect(0, y, w, rows);
+                    var destination = IntPtr.Add(buffer, checked(y * stride));
+                    int length = checked(rows * stride);
+                    pixels.CopyPixels(area, destination, length, stride);
+                    // Snapshot the input before WIC writes the converted rows to the same region.
+                    var rgb = BitmapSource.Create(w, rows, 96, 96, pixels.Format, null, destination, length, stride);
+                    var converted = new ColorConvertedBitmap(rgb, from, to, PixelFormats.Bgra32);
+                    converted.CopyPixels(Int32Rect.Empty, destination, length, stride);
+                });
+                output.AddDirtyRect(new Int32Rect(0, 0, w, h));
+            }
+            finally { output.Unlock(); }
+            return output;
         }
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

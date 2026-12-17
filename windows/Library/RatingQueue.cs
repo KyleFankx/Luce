@@ -22,12 +22,14 @@ namespace Luce
 
         public void Set(Photo photo, int stars)
         {
+            if (photo.IsCamera) return;
             int revision = photo.EditRating(stars);
             tail = SaveAsync(tail, photo, stars, revision, null);
         }
 
         public Task<bool> ApplySuggestionAsync(Photo photo, int stars, int revision, Func<bool> matchesFile)
         {
+            if (photo.IsCamera || matchesFile == null) return Task.FromResult(false);
             var pending = SaveAsync(tail, photo, stars, revision, matchesFile);
             tail = pending;
             return pending;
@@ -39,7 +41,7 @@ namespace Luce
             // Rapid key presses supersede pending edits, including a review of an older revision.
             if (photo.Revision != revision) return false;
             bool suggested = matchesFile != null;
-            if (suggested && photo.Stars != 0) return false;
+            if (suggested && !photo.Unrated) return false;
             try
             {
                 long bytes = await Task.Run(() =>

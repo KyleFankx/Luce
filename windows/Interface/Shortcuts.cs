@@ -287,6 +287,15 @@ namespace Luce
             Key k = e.Key == Key.System ? e.SystemKey : e.Key;
             var mod = Keyboard.Modifiers;
             if (mod.HasFlag(ModifierKeys.Windows) || (k == Key.F4 && mod.HasFlag(ModifierKeys.Alt))) return;
+            if ((Navigating || openingSteps.Count > 0) && k == Key.Escape && recording == null && (menu == null || !menu.IsOpen))
+            {
+                e.Handled = true;
+                openingSteps.Clear();
+                if (slide.IsEnabled) Stop();
+                else StopNavigation();
+                if (fullScreen) Fullscreen();
+                return;
+            }
             if (fullScreen && k == Key.Escape)
             {
                 e.Handled = true;

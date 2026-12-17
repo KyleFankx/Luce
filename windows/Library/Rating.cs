@@ -7,19 +7,34 @@ using System.Xml.Linq;
 
 namespace Luce
 {
+    static class XmpDocument
+    {
+        public static XDocument Parse(byte[] bytes)
+        {
+            using (var input = new MemoryStream(bytes)) return Load(input);
+        }
+
+        public static XDocument ReadFile(string path)
+        {
+            using (var input = File.OpenRead(path)) return Load(input);
+        }
+
+        static XDocument Load(Stream input)
+        {
+            var settings = new XmlReaderSettings
+            {
+                DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 16777216
+            };
+            using (var reader = XmlReader.Create(input, settings))
+                return XDocument.Load(reader, LoadOptions.PreserveWhitespace);
+        }
+    }
+
     // Store JPEG ratings without asking an image encoder to re-compress the photograph.
     static class Rating
     {
         static readonly byte[] XmpHeader = Encoding.ASCII.GetBytes("http://ns.adobe.com/xap/1.0/\0");
-        static readonly int[] Percent =
-        {
-            0,
-            1,
-            25,
-            50,
-            75,
-            99
-        };
+        static readonly int[] Percent = { 0, 1, 25, 50, 75, 99 };
         static readonly XNamespace Rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
         static readonly XNamespace Xmp = "http://ns.adobe.com/xap/1.0/";
         static readonly XNamespace Microsoft = "http://ns.microsoft.com/photo/1.0/";
@@ -40,11 +55,17 @@ namespace Luce
             return pct < 1 ? 0 : pct < 13 ? 1 : pct < 38 ? 2 : pct < 63 ? 3 : pct < 88 ? 4 : 5;
         }
 
-        static XDocument Parse(byte[] bytes)
+        // Read and write the same top-level subject. Related resources can have their own ratings.
+        static XElement[] PhotoDescriptions(XDocument doc)
         {
-            using (var stream = new MemoryStream(bytes))
-            using (var reader = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 16777216 }))
-                return XDocument.Load(reader, LoadOptions.PreserveWhitespace);
+            var rdf = doc.Descendants(Rdf + "RDF").FirstOrDefault();
+            if (rdf == null) throw new InvalidDataException("缺少 XMP 数据。");
+            var groups = rdf.Elements(Rdf + "Description")
+                .GroupBy(d => (string)d.Attribute(Rdf + "about") ?? "").ToArray();
+            var main = groups.FirstOrDefault(g => g.Key == "");
+            if (main != null) return main.ToArray();
+            if (groups.Length == 1) return groups[0].ToArray();
+            throw new InvalidDataException("无法确定 XMP 中的照片，未修改评分。");
         }
 
         internal static int ReadSidecar(string path, int fallback)
@@ -54,10 +75,11 @@ namespace Luce
             if (!File.Exists(sidecar)) return fallback;
             try
             {
-                var doc = Parse(File.ReadAllBytes(sidecar));
-                var value = doc.Descendants().Attributes(Xmp + "Rating").Select(a => a.Value).Concat(doc.Descendants(Xmp + "Rating").Select(e => e.Value)).FirstOrDefault();
+                var descriptions = PhotoDescriptions(XmpDocument.ReadFile(sidecar));
+                var value = descriptions.Attributes(Xmp + "Rating").Select(a => a.Value)
+                    .Concat(descriptions.Elements(Xmp + "Rating").Select(e => e.Value)).FirstOrDefault();
                 int n;
-                if (int.TryParse(value, out n)) return Math.Max(0, Math.Min(5, n));
+                if (int.TryParse(value, out n)) return Math.Max(-1, Math.Min(5, n));
             }
             catch (Exception)
             {
@@ -66,10 +88,9 @@ namespace Luce
             return fallback;
         }
 
-        static void Set(XDocument doc, XElement description, XNamespace ns, string prefix, int value)
+        static void Set(XElement[] descriptions, XNamespace ns, string prefix, int value)
         {
             XName key = ns + "Rating";
-            var descriptions = doc.Descendants(Rdf + "RDF").Elements(Rdf + "Description");
             var attrs = descriptions.Attributes(key).ToList();
             var elements = descriptions.Elements(key).ToList();
             foreach (var a in attrs)
@@ -78,23 +99,22 @@ namespace Luce
                 e.SetValue(value);
             if (attrs.Count + elements.Count == 0)
             {
+                var description = descriptions[0];
                 if (description.GetNamespaceOfPrefix(prefix) == null)
                     description.SetAttributeValue(XNamespace.Xmlns + prefix, ns.NamespaceName);
                 description.SetAttributeValue(key, value);
             }
         }
 
-        static byte[] Update(byte[] old, int stars)
+        static byte[] Update(XDocument old, int stars)
         {
-            var doc = old == null ? new XDocument(
+            var doc = old ?? new XDocument(
                 new XElement(Meta + "xmpmeta", new XAttribute(XNamespace.Xmlns + "x", Meta.NamespaceName),
                     new XElement(Rdf + "RDF", new XAttribute(XNamespace.Xmlns + "rdf", Rdf.NamespaceName),
-                        new XElement(Rdf + "Description", new XAttribute(Rdf + "about", ""))))) : Parse(old);
-            var description = doc.Descendants(Rdf + "RDF").Elements(Rdf + "Description").FirstOrDefault();
-            if (description == null)
-                throw new InvalidDataException("无法安全更新已有的 XMP 数据。");
-            Set(doc, description, Xmp, "xmp", stars);
-            Set(doc, description, Microsoft, "MicrosoftPhoto", Percent[stars]);
+                        new XElement(Rdf + "Description", new XAttribute(Rdf + "about", "")))));
+            var descriptions = PhotoDescriptions(doc);
+            Set(descriptions, Xmp, "xmp", stars);
+            Set(descriptions, Microsoft, "MicrosoftPhoto", Percent[stars]);
             return new UTF8Encoding(false).GetBytes(doc.ToString(SaveOptions.DisableFormatting));
         }
 
@@ -124,7 +144,7 @@ namespace Luce
 
         static void PutXmp(Stream output, byte[] original, int stars)
         {
-            var xml = Update(original, stars);
+            var xml = Update(original == null ? null : XmpDocument.Parse(original), stars);
             int size = 2 + XmpHeader.Length + xml.Length;
             if (size > 65535)
                 throw new InvalidDataException("这张照片的 XMP 已超出 JPEG 元数据段的容量。");
@@ -268,7 +288,7 @@ namespace Luce
                 throw new ArgumentOutOfRangeException("stars");
             bool jpeg = IsJpeg(path);
             string target = jpeg ? path : Sidecar(path);
-            string temp = Path.Combine(Path.GetDirectoryName(path), ".swiftframe-" + Guid.NewGuid().ToString("N") + ".tmp");
+            string temp = Path.Combine(Path.GetDirectoryName(path), ".luce-" + Guid.NewGuid().ToString("N") + ".tmp");
             var info = new FileInfo(target);
             bool replace = info.Exists;
             var modified = info.LastWriteTimeUtc;
@@ -288,7 +308,7 @@ namespace Luce
                     }
                     else
                     {
-                        var xml = Update(replace ? File.ReadAllBytes(target) : null, stars);
+                        var xml = Update(replace ? XmpDocument.ReadFile(target) : null, stars);
                         output.Write(xml, 0, xml.Length);
                     }
 

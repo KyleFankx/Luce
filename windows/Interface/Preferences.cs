@@ -21,7 +21,17 @@ namespace Luce
         };
         ToggleButton graphSwitch, hdrSwitch;
         Button[] channelButtons;
-        string PreloadText { get { return "前 " + cache.Before + " 张    后 " + cache.After + " 张"; } }
+        string PreloadText
+        {
+            get
+            {
+                int embedded = cache.EmbeddedCount;
+                return "已加载 " + cache.LoadedCount + " 张    ·    原图就绪 " + (cache.Ready - embedded) + " 张" +
+                    (cache.Policy.Automatic ? "\n当前预加载    前 " + cache.Before + "    后 " + cache.After : "") +
+                    (embedded > 0 ? "\n另有 " + embedded + " 张 RAW 使用机内预览" : "") +
+                    (cache.MemoryLimited ? "\n可用内存较少，暂缓预加载远处的原图" : "");
+            }
+        }
 
         static bool IsPreference(PanelMode mode)
         {
@@ -169,33 +179,46 @@ namespace Luce
 
         void PreloadControls()
         {
-            var row = Line(HorizontalAlignment.Right);
-            var ahead = PreloadCount(row, "前", cache.Policy.BeforeCount);
-            var behind = PreloadCount(row, "后", cache.Policy.AfterCount);
-            fields.Children.Add(SettingRow("预加载", row));
-            Action apply = delegate
+            var policy = cache.Policy;
+            var load = Line(HorizontalAlignment.Right);
+            var render = Line(HorizontalAlignment.Right);
+            var before = PreloadCount(load, "前", policy.BeforeCount, "预加载");
+            var after = PreloadCount(load, "后", policy.AfterCount, "预加载");
+            var left = PreloadCount(render, "前", policy.RenderBefore, "原图预渲染");
+            var right = PreloadCount(render, "后", policy.RenderAfter, "原图预渲染");
+            fields.Children.Add(SettingRow("预加载", load));
+            fields.Children.Add(SettingRow("原图预渲染", render));
+            render.ToolTip = "提前解码为原始分辨率。预渲染范围不超过预加载范围，设为 0 时仍解码当前照片和对比照片。";
+            load.ToolTip = "提前读取照片文件。尚未预渲染的照片只保留文件数据。";
+            KeyboardFocusChangedEventHandler apply = delegate(object sender, KeyboardFocusChangedEventArgs e)
             {
                 var old = cache.Policy;
-                int a, b;
-                if (!int.TryParse(ahead.Text, out a)) a = old.BeforeCount;
-                if (!int.TryParse(behind.Text, out b)) b = old.AfterCount;
-                var next = new PreloadPolicy(a, b, old.Automatic);
-                ahead.Text = next.BeforeCount.ToString();
-                behind.Text = next.AfterCount.ToString();
-                if (next.BeforeCount != old.BeforeCount || next.AfterCount != old.AfterCount) ApplyPreload(next);
+                var next = sender == left || sender == right
+                    ? old.WithCounts(true, CountValue(left, old.RenderBefore), CountValue(right, old.RenderAfter))
+                    : old.WithCounts(false, CountValue(before, old.BeforeCount), CountValue(after, old.AfterCount));
+                before.Text = next.BeforeCount.ToString();
+                after.Text = next.AfterCount.ToString();
+                left.Text = next.RenderBefore.ToString();
+                right.Text = next.RenderAfter.ToString();
+                if (next.BeforeCount != old.BeforeCount || next.AfterCount != old.AfterCount ||
+                    next.RenderBefore != old.RenderBefore || next.RenderAfter != old.RenderAfter) ApplyPreload(next);
             };
-            ahead.LostKeyboardFocus += delegate { apply(); };
-            behind.LostKeyboardFocus += delegate { apply(); };
-            Switch("慢速存储时自动扩展", null, delegate
+            foreach (var box in new[] { before, after, left, right }) box.LostKeyboardFocus += apply;
+            Switch("慢速存储时自动扩展预加载", null, delegate
             {
-                var old = cache.Policy;
-                ApplyPreload(new PreloadPolicy(old.BeforeCount, old.AfterCount, !old.Automatic));
-            }).IsChecked = cache.Policy.Automatic;
+                ApplyPreload(cache.Policy.Reset(!cache.Policy.Automatic));
+            }).IsChecked = policy.Automatic;
             cacheStatus = Caption("");
             UpdatePreloadStatus();
         }
 
-        TextBox PreloadCount(StackPanel row, string side, int count)
+        static int CountValue(TextBox box, int fallback)
+        {
+            int n;
+            return int.TryParse(box.Text, out n) ? n : fallback;
+        }
+
+        TextBox PreloadCount(StackPanel row, string side, int count, string label)
         {
             var name = Label(side, 12, Dim);
             name.Margin = new Thickness(9, 0, 6, 0);
@@ -207,7 +230,7 @@ namespace Luce
                 BorderBrush = Ink("#3B3B40"), VerticalContentAlignment = VerticalAlignment.Center,
                 TextAlignment = TextAlignment.Center, ToolTip = "0–" + PreloadPolicy.MaxCount + " 张，回车确认"
             };
-            AutomationProperties.SetName(box, "预加载" + side + "方张数");
+            AutomationProperties.SetName(box, label + side + "方张数");
             box.PreviewTextInput += (s, e) => e.Handled = !System.Text.RegularExpressions.Regex.IsMatch(e.Text, "^[0-9]+$");
             box.PreviewKeyDown += (s, e) => { if (e.Key == Key.Enter) { e.Handled = true; FocusViewer(); } };
             row.Children.Add(box);
@@ -226,8 +249,7 @@ namespace Luce
         void UpdatePreloadStatus()
         {
             if (cacheStatus == null) return;
-            ShowTool(cacheStatus, cache.Policy.Automatic);
-            cacheStatus.Text = "当前预加载    " + PreloadText;
+            cacheStatus.Text = PreloadText;
         }
 
         void MarkSource(Button[] options, FrameworkElement[] checks)

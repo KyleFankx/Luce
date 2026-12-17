@@ -33,6 +33,19 @@ namespace Luce
             return rotated;
         }
 
+        // Materialize rotation and RGB conversion before publishing to the dispatcher.
+        // Keep alpha and high-bit-depth sources in their original pixel formats.
+        internal static BitmapSource Prepare(BitmapSource image, bool original, bool detach = false)
+        {
+            if (original && (image.Format == PixelFormats.Bgr24 || image.Format == PixelFormats.Rgb24))
+                image = new FormatConvertedBitmap(image, PixelFormats.Bgr32, null, 0);
+            if ((detach && !(image is WriteableBitmap)) ||
+                (original && (image is TransformedBitmap || image is FormatConvertedBitmap)))
+                image = new WriteableBitmap(image);
+            if (!image.IsFrozen) image.Freeze();
+            return image;
+        }
+
         [ThreadStatic] static byte[] thumbnailBuffer;
 
         // Detach tiny thumbnails from WIC decoders and their original, much larger buffers.
@@ -109,11 +122,11 @@ namespace Luce
             // Sample before the monitor transform. A full decode can serve both
             // the image and its histogram without reading the file a second time.
             int[] bins = measure ? Histogram.Measure(pixels) : null;
-            var image = Orient(colors.Convert(pixels, icc, data), data.Orientation);
-            if (input is MemoryStream && !(image is WriteableBitmap))
-                image = new WriteableBitmap(image);
-            if (!image.IsFrozen)
-                image.Freeze();
+            // Orient the lazy source so ICC conversion materializes only one output.
+            var oriented = Orient(pixels, data.Orientation);
+            var image = colors.Convert(oriented, icc, data);
+            data.SourcePixels = image == oriented;
+            image = Prepare(image, edge == 0, input is MemoryStream);
             return new Loaded
             {
                 Data = data,
@@ -121,6 +134,26 @@ namespace Luce
                 Bins = bins,
                 Thumbnail = thumbnail ? Thumbnail(image) : null
             };
+        }
+
+        // Some cameras keep exposure and lens tags only in the embedded JPEG.
+        // Read the header without decoding or retaining a second bitmap.
+        static void ReadCameraInfo(string path, byte[] bytes, RawPreview raw, PhotoData data)
+        {
+            try
+            {
+                using (var slice = new PhotoStream(path, raw.Offset, raw.Length, bytes))
+                {
+                    var frame = BitmapFrame.Create(slice, BitmapCreateOptions.DelayCreation |
+                        BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None);
+                    var info = PhotoData.Read(null, frame, data.Bytes);
+                    data.Camera = data.Camera ?? info.Camera;
+                    data.Lens = data.Lens ?? info.Lens;
+                    data.Date = data.Date ?? info.Date;
+                    data.Exposure = info.Exposure;
+                }
+            }
+            catch (Exception e) { System.Diagnostics.Trace.TraceWarning("RAW metadata: " + e.Message); }
         }
 
         // Most camera RAW formats contain one or more JPEGs, even without the optional RAW codec.
@@ -158,30 +191,50 @@ namespace Luce
             return best < 0 ? null : new MemoryStream(bytes, best, length, false);
         }
 
-        public static Loaded Load(string path, int edge, ColorPipeline colors = null, bool embeddedOnly = false, bool thumbnail = false, bool measure = false)
+        public static Loaded Load(string path, int edge, ColorPipeline colors = null, bool embeddedOnly = false,
+            bool thumbnail = false, bool measure = false, byte[] bytes = null, bool camera = false)
         {
             if (colors == null)
                 colors = new ColorPipeline();
-            using (var file = new PhotoStream(path))
+            string localPath = camera ? null : path;
+            using (var file = new PhotoStream(path, bytes: bytes))
             {
                 if (!Photo.IsRaw(path))
-                    return Read(path, file, edge, file.Length, false, colors, thumbnail, measure);
-                if (RawPreview.Supports(path))
+                    return Read(localPath, file, edge, file.Length, false, colors, thumbnail, measure);
+                // Background originals use sensor pixels. Embedded JPEGs remain
+                // available for the filmstrip, AI, manual comparison and unsupported RAWs.
+                bool known = RawPreview.Supports(path);
+                var raw = known ? RawPreview.Find(path, file) : null;
+                // DNG may contain a TIFF-indexed JPEG or a nonstandard preview.
+                bool generic = !known || string.Equals(Path.GetExtension(path), ".dng", StringComparison.OrdinalIgnoreCase);
+                if (edge == 0 && !embeddedOnly)
                 {
-                    var raw = RawPreview.Find(path, file);
-                    if (raw != null)
+                    try
                     {
-                        using (var slice = new PhotoStream(path, raw.Offset, raw.Length))
-                        {
-                            try { return Read(path, slice, edge, file.Length, true, colors, thumbnail, measure, raw); }
-                            catch (Exception e) { System.Diagnostics.Trace.TraceWarning("RAW preview: " + e.Message); }
-                        }
+                        var sensor = RawDecoder.Load(localPath, edge, colors, thumbnail, measure, raw, bytes);
+                        if (raw != null) ReadCameraInfo(path, bytes, raw, sensor.Data);
+                        return sensor;
                     }
-                    if (embeddedOnly) throw new InvalidDataException("RAW 缺少可用的内嵌 JPEG。");
-                    return RawDecoder.Load(path, edge, colors, thumbnail, measure, raw);
+                    catch (Exception e)
+                    {
+                        if (e is OutOfMemoryException || (!generic && raw == null)) throw;
+                        System.Diagnostics.Trace.TraceWarning("RAW sensor: " + e.GetBaseException().Message);
+                    }
                 }
-
-                if (edge > 0)
+                if (raw != null)
+                {
+                    using (var slice = new PhotoStream(path, raw.Offset, raw.Length, bytes))
+                    {
+                        try { return Read(localPath, slice, edge, file.Length, true, colors, thumbnail, measure, raw); }
+                        catch (Exception e) { System.Diagnostics.Trace.TraceWarning("RAW preview: " + e.Message); }
+                    }
+                }
+                if (!generic)
+                {
+                    if (embeddedOnly || edge == 0) throw new InvalidDataException("RAW 缺少可用的内嵌 JPEG。");
+                    return RawDecoder.Load(localPath, edge, colors, thumbnail, measure, raw, bytes);
+                }
+                if (edge > 0 || embeddedOnly)
                 {
                     using (var embeddedJpeg = FindPreview(file))
                     {
@@ -189,7 +242,7 @@ namespace Luce
                         {
                             try
                             {
-                                return Read(path, embeddedJpeg, edge, file.Length, true, colors, thumbnail, measure);
+                                return Read(localPath, embeddedJpeg, edge, file.Length, true, colors, thumbnail, measure);
                             }
                             catch (Exception)
                             {
@@ -203,7 +256,7 @@ namespace Luce
                 file.Position = 0;
                 try
                 {
-                    return Read(path, file, edge, file.Length, false, colors, thumbnail, measure);
+                    return Read(localPath, file, edge, file.Length, false, colors, thumbnail, measure);
                 }
                 catch (Exception)
                 {
@@ -213,7 +266,7 @@ namespace Luce
                     {
                         if (embeddedJpeg == null)
                             throw;
-                        return Read(path, embeddedJpeg, edge, file.Length, true, colors, thumbnail, measure);
+                        return Read(localPath, embeddedJpeg, edge, file.Length, true, colors, thumbnail, measure);
                     }
                 }
             }

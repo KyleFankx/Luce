@@ -3,15 +3,13 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Threading;
 
 namespace Luce
 {
     partial class Viewer
     {
         readonly TextBlock zoomLabel = Label("100%", 11.5);
-        readonly DispatcherTimer releaseDetail = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
-        bool renderingZoom, keepDetail, detailCheck;
+        bool renderingZoom;
         TimeSpan? lastFrame;
         double averageFrame;
 
@@ -118,18 +116,10 @@ namespace Luce
 
         void QueueZoom()
         {
-            if (renderingZoom)
-            {
-                detailCheck = true;
-                return;
-            }
+            if (renderingZoom) return;
             renderingZoom = true;
-            keepDetail = true;
             averageFrame = 0;
-            releaseDetail.Stop();
             CompositionTarget.Rendering += ZoomFrame;
-            // Start the first detail request promptly, coalescing the rest of the burst.
-            Plan();
         }
 
         void ZoomFrame(object sender, EventArgs e)
@@ -145,29 +135,11 @@ namespace Luce
             else if (averageFrame < .016) cache.FramePressure = false;
             bool moving = StepImage(picture, seconds);
             foreach (var pane in panes) moving |= StepImage(pane.PhotoView, seconds);
-            if (moving)
+            if (!moving)
             {
-                if (detailCheck && NeedsDetail()) Plan();
-                detailCheck = false;
-                return;
+                StopZoom();
+                cache.CheckMemory();
             }
-            StopZoom();
-            Plan();
-            if (Comparing) releaseDetail.Start();
-        }
-
-        bool NeedsDetail()
-        {
-            if (!Comparing) return zoom > 0 && NeedsOriginal(Current);
-            foreach (var pane in panes)
-                if (pane.Ratio > 1 && NeedsOriginal(photos[pane.Index])) return true;
-            return false;
-        }
-
-        bool NeedsOriginal(Photo item)
-        {
-            return item != null && item.Data != null && HdrFor(item) == null &&
-                Math.Max(item.Data.W, item.Data.H) > PhotoCache.PreviewEdge && !cache.WantsOriginal(item);
         }
 
         static bool StepImage(PhotoImage image, double seconds)
@@ -178,20 +150,13 @@ namespace Luce
             return image.MotionState.Moving;
         }
 
-        void ResetZoomSession()
-        {
-            StopZoom();
-            releaseDetail.Stop();
-            keepDetail = false;
-        }
-
         void StopZoom()
         {
             if (!renderingZoom) return;
             CompositionTarget.Rendering -= ZoomFrame;
             lastFrame = null;
             cache.FramePressure = false;
-            renderingZoom = detailCheck = false;
+            renderingZoom = false;
             picture.Settle();
             foreach (var pane in panes) pane.PhotoView.Settle();
         }

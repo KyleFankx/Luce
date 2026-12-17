@@ -40,10 +40,10 @@ namespace Luce
             {
                 await ratings.DrainAsync();
                 token.ThrowIfCancellationRequested();
-                var items = photos.Select(p => new RatingStack.Entry(p)).ToArray();
+                var items = photos.Where(p => !p.IsCamera).Select(p => new RatingStack.Entry(p)).ToArray();
                 var groups = await Task.Run(() => RatingStack.Collect(items, token), token);
                 token.ThrowIfCancellationRequested();
-                note.Text = "当前列表  ·  " + items.Length + " 张";
+                note.Text = "当前列表  ·  " + items.Length + " 张" + (items.Length < photos.Count ? "（已跳过直连相机）" : "");
                 var covers = new Dictionary<Photo, Image>();
                 for (int n = 5; n >= 0; n--)
                     if (groups[n].Count > 0) covers.Add(groups[n].Cover, StackRow(n, groups[n]));

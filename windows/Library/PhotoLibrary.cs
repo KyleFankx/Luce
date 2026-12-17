@@ -7,8 +7,8 @@ using System.Threading;
 
 namespace Luce
 {
-    // Folder selection and file enumeration run on a worker. Existing Photo instances
-    // are only read by path so their edits, rotation and decoded buffers stay intact.
+    // Enumerate on a worker. Existing photos are merged by identity so their edits,
+    // rotation and decoded buffers survive an addition.
     sealed class FolderBatch
     {
         public readonly List<Photo> Photos = new List<Photo>();
@@ -52,19 +52,25 @@ namespace Luce
             return full.Length == Path.GetPathRoot(full).Length ? full : full.TrimEnd(Path.DirectorySeparatorChar);
         }
 
-        public static FolderBatch Read(string[] paths, Photo[] existing, CancellationToken token)
+        public static FolderBatch Read(LibrarySource[] paths, Photo[] existing, CancellationToken token)
         {
             var batch = new FolderBatch();
             var folders = new HashSet<string>(Paths);
             var files = new Dictionary<string, Photo>(Paths);
-            foreach (var photo in existing) files[photo.FileName] = photo;
+            foreach (var photo in existing) files[photo.Key] = photo;
             string target = null;
-            foreach (string path in paths)
+            foreach (var source in paths)
             {
                 token.ThrowIfCancellationRequested();
                 try
                 {
-                    string full = FullPath(path);
+                    if (source.CameraId != null)
+                    {
+                        foreach (var photo in CameraFile.Enumerate(source.CameraId, token))
+                            if (!files.ContainsKey(photo.Key)) files.Add(photo.Key, photo);
+                        continue;
+                    }
+                    string full = FullPath(source.Path);
                     if ((File.GetAttributes(full) & FileAttributes.Directory) == 0)
                     {
                         if (!IsPhoto(full)) continue;
@@ -85,6 +91,7 @@ namespace Luce
                             files.Add(file, new Photo(file, full));
                     }
                 }
+                catch (COMException) { batch.Skipped++; }
                 catch (IOException) { batch.Skipped++; }
                 catch (UnauthorizedAccessException) { batch.Skipped++; }
                 catch (ArgumentException) { batch.Skipped++; }
@@ -106,13 +113,13 @@ namespace Luce
             return batch;
         }
 
-        public static FolderBatch ReadFavorites(string[] paths, CancellationToken token)
+        public static FolderBatch ReadFavorites(LibrarySource[] paths, CancellationToken token)
         {
             var result = new FolderBatch();
-            foreach (string path in paths)
+            foreach (var source in paths)
             {
                 token.ThrowIfCancellationRequested();
-                if (File.Exists(path)) result.Photos.Add(new Photo(path));
+                if (File.Exists(source.Path)) result.Photos.Add(new Photo(source.Path));
             }
             return result;
         }
