@@ -109,33 +109,13 @@ namespace Luce
             count.Margin = new Thickness(0, 0, 38, 0);
             var copy = ActionButton(row, "copy", "复制这一组文件", delegate
             {
-                try { Clipboard.SetDataObject(group.FileDrop(), true); Notify("已复制 " + group.Count + " 张，可在文件夹中粘贴"); }
+                try { Clipboard.SetDataObject(FileDrop(group.Paths.ToArray()), true); Notify("已复制 " + group.Count + " 张，可在文件夹中粘贴"); }
                 catch (Exception e) { Error("无法复制", e); }
             }, 32, null, 15);
             copy.HorizontalAlignment = HorizontalAlignment.Right;
-            EnableStackDrag(row, group);
+            row.MouseLeftButtonDown += (s, e) =>
+                BeginFileDrag(row, e, () => panelMode == PanelMode.Stacks ? group.Paths.ToArray() : null);
             return image;
-        }
-
-        void EnableStackDrag(Grid row, RatingStack group)
-        {
-            Point? down = null;
-            row.MouseLeftButtonDown += (s, e) => { down = e.GetPosition(row); row.CaptureMouse(); };
-            row.LostMouseCapture += delegate { down = null; };
-            row.MouseLeftButtonUp += delegate { row.ReleaseMouseCapture(); };
-            row.MouseMove += (s, e) =>
-            {
-                if (!down.HasValue || e.LeftButton != MouseButtonState.Pressed) return;
-                var delta = e.GetPosition(row) - down.Value;
-                if (Math.Abs(delta.X) < SystemParameters.MinimumHorizontalDragDistance &&
-                    Math.Abs(delta.Y) < SystemParameters.MinimumVerticalDragDistance) return;
-                row.ReleaseMouseCapture();
-                if (busy || exiting || ratings.IsSaving || panelMode != PanelMode.Stacks) return;
-                AllowDrop = false; // Dropping back into Luce must not replace the current list.
-                try { DragDrop.DoDragDrop(row, group.FileDrop(), DragDropEffects.Copy); }
-                catch (Exception error) { Error("无法拖出照片", error); }
-                finally { AllowDrop = true; }
-            };
         }
     }
 }

@@ -11,6 +11,8 @@
 | Ctrl+A · Ctrl+Shift+A | 追加照片 / 文件夹 | Append files / folders |
 | 1–5 · 0 | 打星 / 清除 | Rate / clear |
 | Ctrl+Shift+G | 按星级分组 | Rating stacks |
+| 拖动适屏照片或缩略图 | 将单张原文件拖到桌面、文件夹或支持文件拖放的软件 | Drag the original file from a fitted photo or thumbnail |
+| 拖动放大的照片 | 平移画面，拖出文件请用底部缩略图 | Pan a zoomed photo, or drag its thumbnail to copy the file |
 | Ctrl + 点击缩略图 | 加入或移出对比 | Toggle a comparison pane |
 | C | 对比 / 退出 | Compare / exit |
 | 滚轮 · Ctrl + 滚轮 | 单张 / 同步缩放 | Zoom one / all |

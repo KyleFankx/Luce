@@ -26,7 +26,6 @@ namespace Luce
         Button exitScreen;
         double zoom;
         Vector pan;
-        Point? drag;
         Photo Current { get { return index < 0 ? null : photos[index]; } }
 
         [STAThread]
@@ -93,32 +92,7 @@ namespace Luce
                 e.Handled = true;
                 Zoom(ZoomFactor() * WheelStep(e.Delta), e.GetPosition(canvas));
             };
-            canvas.MouseLeftButtonDown += delegate (object sender, MouseButtonEventArgs e)
-            {
-                if (e.ClickCount == 2)
-                    ToggleZoom(e.GetPosition(canvas));
-                else if (zoom != 0)
-                {
-                    drag = e.GetPosition(canvas);
-                    canvas.CaptureMouse();
-                }
-            };
-            canvas.MouseMove += delegate (object sender, MouseEventArgs e)
-            {
-                if (drag.HasValue && canvas.IsMouseCaptured)
-                {
-                    var point = e.GetPosition(canvas);
-                    pan += point - drag.Value;
-                    drag = point;
-                    LayoutImage();
-                }
-            };
-            canvas.MouseLeftButtonUp += delegate
-            {
-                drag = null;
-                canvas.ReleaseMouseCapture();
-            };
-            canvas.LostMouseCapture += delegate { drag = null; };
+            EnablePhotoGestures(canvas, picture);
             canvas.MouseRightButtonUp += delegate
             {
                 if (!fullScreen)

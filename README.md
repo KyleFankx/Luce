@@ -2,9 +2,9 @@
 
 <p align="center"><strong>为连拍选片而设计的 Windows 看图工具</strong></p>
 
-<p align="center"><a href="https://github.com/KyleFankx/Luce-Releases/releases/download/v1.7.4/Luce-1.7.4-x64.msi">安装版 · MSI</a>　·　<a href="https://github.com/KyleFankx/Luce-Releases/releases/download/v1.7.4/Luce.exe">便携版 · EXE</a>　·　<a href="https://github.com/KyleFankx/Luce-Releases/releases/tag/v1.7.4">版本说明</a>　·　<a href="docs/Shortcuts.md">快捷键</a>　·　<a href="README.en.md">English</a></p>
+<p align="center"><a href="https://github.com/KyleFankx/Luce-Releases/releases/download/v1.7.5/Luce-1.7.5-x64.msi">安装版 · MSI</a>　·　<a href="https://github.com/KyleFankx/Luce-Releases/releases/download/v1.7.5/Luce.exe">便携版 · EXE</a>　·　<a href="https://github.com/KyleFankx/Luce-Releases/releases/tag/v1.7.5">版本说明</a>　·　<a href="docs/Shortcuts.md">快捷键</a>　·　<a href="README.en.md">English</a></p>
 
-<p align="center"><sub>v1.7.4　 /　 Windows 10 &amp; 11 x64　 /　 .NET Framework 4.8　 /　 简体中文界面</sub></p>
+<p align="center"><sub>v1.7.5　 /　 Windows 10 &amp; 11 x64　 /　 .NET Framework 4.8　 /　 简体中文界面</sub></p>
 
 ![三张连拍并排显示，行人从阴影走入阳光，每一帧都有独立直方图](docs/screens/compare.png)
 
@@ -16,6 +16,8 @@
 
 **并排选**　按住 `Ctrl` 点击缩略图，最多比较六张。滚轮单独缩放，按住 `Ctrl` 滚动可同步检查同一位置。每张照片右上角都有独立直方图，`G` 隐藏或显示，`Shift+G` 切换通道。
 
+**拖出单张原片**　从适屏主图或对比视图直接拖到桌面、文件夹或支持文件拖放的软件。放大后，拖动画面仍可平移，想带走原片就拖底部缩略图。单张拖出只传照片文件，需要连同 XMP 一起复制时，请拖动星级分组。
+
 | 确认入选 | 分组复制 |
 | :--- | :--- |
 | ![单张查看红伞下的行人，底部胶片带保留相邻两帧](docs/screens/viewer.png) | ![当前胶片带按星级分组，一张五星、两张四星](docs/screens/ratings.png) |
@@ -24,7 +26,7 @@
 ## 原图与预览
 
 - **连拍预读**　在「设置 → 预览」分别调整文件预加载和原图预渲染。默认前后各 25 张，可设 0–100 张。预渲染受预加载范围和可用内存限制。内存吃紧时可先调低预渲染张数。
-- **相机直连**　在「打开文件夹」或「添加文件夹」的「此电脑」中选取 Windows 可见的相机目录。直连只读，需要打星时请用读卡器。
+- **相机直连**　在「打开文件夹」或「添加文件夹」的「此电脑」中选取 Windows 可见的相机目录。直连只读，打星或拖出文件请使用读卡器。
 - **RAW 对照**　支持尼康 NEF / NRW、索尼 ARW、佳能 CR2 / CR3、富士 RAF 等格式。优先解码传感器数据，无法解码时尝试带标注的机内预览。两种画面都可用时，按 `Ctrl+R` 来回对照。
 - **色彩管理**　自动识别 ICC / EXIF 并按显示器配置转换，也可指定 sRGB、Adobe RGB、Display P3、ProPhoto RGB、Rec. 709 或 Rec. 2020。HDR 增益图以 SDR 色调映射预览。
 
@@ -36,11 +38,11 @@
 
 ## 安装与更新
 
-[安装版](https://github.com/KyleFankx/Luce-Releases/releases/download/v1.7.4/Luce-1.7.4-x64.msi) 添加开始菜单入口，可从 Windows 设置卸载。[便携版](https://github.com/KyleFankx/Luce-Releases/releases/download/v1.7.4/Luce.exe) 放在可写目录即可直接运行。两版都在当前用户目录保存偏好。
+[安装版](https://github.com/KyleFankx/Luce-Releases/releases/download/v1.7.5/Luce-1.7.5-x64.msi) 添加开始菜单入口，可从 Windows 设置卸载。[便携版](https://github.com/KyleFankx/Luce-Releases/releases/download/v1.7.5/Luce.exe) 放在可写目录即可直接运行。两版都在当前用户目录保存偏好。
 
 「设置 → 关于 → 自动更新」默认关闭。开启后，Luce 启动时检查 GitHub 稳定版，验证更新清单签名和文件的 SHA-256，正常退出时应用已下载并验证的更新。1.5.x 用户需先手动升级。
 
-本版由 KyleFankx 自签名，Windows 可能提示未知发布者或阻止运行。请核对 [SHA-256 校验值](https://github.com/KyleFankx/Luce-Releases/releases/download/v1.7.4/SHA256SUMS.txt) 和[证书指纹](docs/Build.md#signing)，无需安装证书。
+本版由 KyleFankx 自签名，Windows 可能提示未知发布者或阻止运行。请核对 [SHA-256 校验值](https://github.com/KyleFankx/Luce-Releases/releases/download/v1.7.5/SHA256SUMS.txt) 和[证书指纹](docs/Build.md#signing)，无需安装证书。
 
 ---
 

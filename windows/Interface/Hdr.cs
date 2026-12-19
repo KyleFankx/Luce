@@ -35,6 +35,7 @@ namespace Luce
         sealed class PhotoImage : Image
         {
             public readonly ImageMotion MotionState = new ImageMotion();
+            public bool CanPan;
             public PhotoImage()
             {
                 UseLayoutRounding = false;

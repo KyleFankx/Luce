@@ -67,7 +67,8 @@ namespace Luce
             {
                 BorderBrush = selected ? White : compared ? Yellow : Brushes.Transparent;
                 Background = selected ? Active : Inactive;
-                ToolTip = Item.FileName + "   ·   " + ModifierName(modifier) + " + 单击对比";
+                ToolTip = Item.FileName + "   ·   " + ModifierName(modifier) + " + 单击对比" +
+                    (Item.IsCamera ? "" : "   ·   拖出原文件");
                 image.Source = Item.Inspection == null ? Item.Thumb : Item.Inspection.Thumbnail;
                 if (turns != Item.Turns)
                 {
@@ -140,7 +141,12 @@ namespace Luce
                 if (Keyboard.Modifiers == compareModifier)
                     TogglePane(target);
                 else
-                    Select(target, panes.Any(p => p.Index == target));
+                {
+                    if (target != index || Navigating)
+                        Select(target, panes.Any(p => p.Index == target));
+                    if (Keyboard.Modifiers == ModifierKeys.None)
+                        BeginPhotoDrag(tile, e, tile.Item);
+                }
                 e.Handled = true;
             };
             track.Children.Add(tile);

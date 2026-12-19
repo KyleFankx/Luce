@@ -1,5 +1,13 @@
 # Luce · 版本记录
 
+## [1.7.5](https://github.com/KyleFankx/Luce/releases/tag/v1.7.5) · 2026-12-20
+
+- 在单图和对比视图中，可将适屏照片直接拖到桌面、文件夹或支持文件拖放的软件。拖到文件夹时复制原文件，原片留在原处。
+- 放大后仍可拖动画面平移。直接拖动底部缩略图即可复制原片，保留当前缩放比例。
+- 单张拖出只包含照片文件。需要一起复制 XMP 时请拖动星级分组。直连相机只读，拖出文件请使用读卡器。
+
+Drag an original file from the main view, a comparison pane or the filmstrip. When zoomed in, drag the image to pan and the thumbnail to copy. A single drag sends just the photo. Rating stacks still include XMP sidecars.
+
 ## [1.7.4](https://github.com/KyleFankx/Luce/releases/tag/v1.7.4) · 2026-12-17
 
 自 1.6.0 以来的主要变化

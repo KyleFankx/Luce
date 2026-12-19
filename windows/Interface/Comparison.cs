@@ -35,7 +35,6 @@ namespace Luce
             public Button Remove;
             public Rect Bounds, Display;
             public Vector Offset;
-            public Point? Drag;
             public double Ratio = 1, Fit = 1;
         }
 
@@ -146,34 +145,7 @@ namespace Luce
             pane.Remove.Height = CaptionHeight;
             pane.Remove.HorizontalAlignment = HorizontalAlignment.Right;
             caption.MouseLeftButtonDown += delegate { Activate(pane); };
-            pane.Body.MouseLeftButtonDown += delegate (object s, MouseButtonEventArgs e)
-            {
-                Activate(pane);
-                var point = e.GetPosition(pane.Body);
-                if (e.ClickCount == 2)
-                    ToggleZoom(point);
-                else
-                {
-                    pane.Drag = point;
-                    pane.Body.CaptureMouse();
-                }
-            };
-            pane.Body.MouseMove += delegate (object s, MouseEventArgs e)
-            {
-                if (!pane.Drag.HasValue || !pane.Body.IsMouseCaptured || pane.Display.Width <= 0) return;
-                Point point = e.GetPosition(pane.Body);
-                Vector delta = point - pane.Drag.Value;
-                pane.Drag = point;
-                bool linked = Keyboard.Modifiers == linkModifier;
-                foreach (var other in panes)
-                {
-                    if (other != pane && !linked) continue;
-                    other.Offset += new Vector(delta.X * other.Display.Width / pane.Display.Width, delta.Y * other.Display.Height / pane.Display.Height);
-                    PositionPane(other, false);
-                }
-            };
-            pane.Body.MouseLeftButtonUp += delegate { pane.Body.ReleaseMouseCapture(); };
-            pane.Body.LostMouseCapture += delegate { pane.Drag = null; };
+            EnablePhotoGestures(pane.Body, pane.PhotoView, pane);
             viewport.MouseWheel += delegate (object s, MouseWheelEventArgs e)
             {
                 Activate(pane);
@@ -186,6 +158,18 @@ namespace Luce
         {
             if (pane.Index != index)
                 Select(pane.Index, true);
+        }
+
+        void PanPanes(Pane pane, Vector delta)
+        {
+            if (pane.Display.Width <= 0 || pane.Display.Height <= 0) return;
+            bool linked = Keyboard.Modifiers == linkModifier;
+            foreach (var other in panes)
+            {
+                if (other != pane && !linked) continue;
+                other.Offset += new Vector(delta.X * other.Display.Width / pane.Display.Width, delta.Y * other.Display.Height / pane.Display.Height);
+                PositionPane(other, false);
+            }
         }
 
         // Only the image moves, inside its own clipped viewport. Controls never slide over a neighbour.

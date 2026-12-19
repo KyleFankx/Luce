@@ -53,7 +53,8 @@ namespace Luce
                 image.Height = photo.Data.H;
             }
             image.MotionState.Place(image.Width, image.Height, photo.Turns, bounds, scaleFactor, animate);
-            surface.Cursor = bounds.Width > width || bounds.Height > height ? Cursors.Hand : Cursors.Arrow;
+            image.CanPan = bounds.Width > width + .01 || bounds.Height > height + .01;
+            surface.Cursor = image.CanPan ? Cursors.Hand : Cursors.Arrow;
             return bounds;
         }
 

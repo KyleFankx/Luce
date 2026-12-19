@@ -4,7 +4,6 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
-using System.Windows;
 
 namespace Luce
 {
@@ -59,14 +58,6 @@ namespace Luce
                 }
             }
             return groups;
-        }
-
-        public DataObject FileDrop()
-        {
-            var data = new DataObject();
-            data.SetData(DataFormats.FileDrop, Paths.ToArray());
-            data.SetData("Preferred DropEffect", new MemoryStream(BitConverter.GetBytes((int)DragDropEffects.Copy)));
-            return data;
         }
     }
 }

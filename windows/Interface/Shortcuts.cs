@@ -205,6 +205,7 @@ namespace Luce
         {
             OpenPreferences(PanelMode.Keys);
             Section("鼠标");
+            Caption("拖出原文件  ·  拖动适屏照片或底部缩略图");
             Caption("加入或移出对比  ·  修饰键 + 单击缩略图");
             AddMouseChoice(true);
             Caption("联动缩放与平移  ·  修饰键 + 滚轮或拖动");

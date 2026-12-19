@@ -148,6 +148,7 @@ namespace Luce
                     "EXIF lens array");
                 Move(-1);
                 await Until(() => !Navigating && graph.IsVisible, "Graph after navigation");
+                CheckPhotoDrag();
                 await CheckSingleZoom();
                 await CheckRatings(folder);
                 await CheckEncoding();
@@ -228,6 +229,8 @@ namespace Luce
                 await Until(() => remote.Bins != null, "Re-enable graph");
                 Require(calls == 1 && remote.Bins.SequenceEqual(expected), "Graph reread a source-space frame");
             }
+            Require(PhotoDragPaths(remote, false) == null && PhotoDragPaths(remote, true) == null,
+                "A USB camera path must not be exposed as a local file");
             Rate(4);
             ratings.Set(remote, 2);
             bool applied = await ratings.ApplySuggestionAsync(remote, 3, remote.Revision, () => true);
@@ -438,6 +441,11 @@ namespace Luce
             await Until(() => Current.Original != null, "Cold start");
             var first = picture.Source;
             string name = filename.Text;
+            Select(2);
+            Require(Pending == list[2] && PhotoDragPaths(Current, false).Single() == files[0] &&
+                PhotoDragPaths(Pending, true).Single() == files[2] && PhotoDragPaths(Pending, false) == null,
+                "A pending thumbnail must not redirect a main-image drag");
+            StopNavigation();
             Move(1);
             Move(1);
             Require(TargetIndex == 2 && Pending != list[2] && picture.Source == first && Current == list[0] && filename.Text == name,
@@ -692,6 +700,7 @@ namespace Luce
         {
             cache.Policy = new PreloadPolicy(1, 2);
             Select(2);
+            await Until(() => !Navigating && cache.Ready == 4, "Fill asymmetric cache");
             Require(photos.Where(p => p.Original != null).SequenceEqual(photos.Skip(1).Take(4)), "Asymmetric cache eviction");
             cache.Policy = new PreloadPolicy(0, 0);
             Plan();
@@ -710,7 +719,7 @@ namespace Luce
             await Until(() => grouping == null, "Refreshing groups after re-rating");
             Require(PhotoData.ReadStars(Current.FileName) == 4, "Cold metadata reading");
             var group = (RatingStack)fields.Children.OfType<Grid>().First().Tag;
-            var data = group.FileDrop();
+            var data = FileDrop(group.Paths.ToArray());
             Require(data.GetFileDropList().Cast<string>().SequenceEqual(new[] { Current.FileName }) &&
                 ((MemoryStream)data.GetData("Preferred DropEffect")).ReadByte() == (int)DragDropEffects.Copy, "Copy-only drop");
             ClosePanel(false);
@@ -925,6 +934,23 @@ namespace Luce
             return pixels;
         }
 
+        void CheckPhotoDrag()
+        {
+            root.UpdateLayout();
+            var centre = new Point(picture.ActualWidth / 2, picture.ActualHeight / 2);
+            Require(CanDragImage(picture, centre) && !CanDragImage(picture, new Point(-1, 0)),
+                "Only the photo, not the letterbox, should start a file drag");
+            Require(!PastDragThreshold(new Vector(.1, -.1)) &&
+                PastDragThreshold(new Vector(-SystemParameters.MinimumHorizontalDragDistance, 0)) &&
+                PastDragThreshold(new Vector(0, SystemParameters.MinimumVerticalDragDistance)), "Drag threshold");
+            var data = FileDrop(PhotoDragPaths(Current, false));
+            Require(data.GetFileDropList().Cast<string>().SequenceEqual(new[] { Current.FileName }) &&
+                !data.GetDataPresent(DataFormats.Bitmap) &&
+                ((MemoryStream)data.GetData("Preferred DropEffect")).ReadByte() == (int)DragDropEffects.Copy,
+                "Single photo drag must offer only the original file for copying");
+            Require(PhotoDragPaths(photos[index + 1], false) == null, "Stale selection dragged another photo");
+        }
+
         async Task CheckSingleZoom()
         {
             root.UpdateLayout();
@@ -955,6 +981,8 @@ namespace Luce
                 Math.Abs(matrix.M11 * Dpi - 1) < 1e-7 && Math.Abs(matrix.M22 * Dpi - 1) < 1e-7 &&
                 Math.Abs(matrix.OffsetX * Dpi - Math.Round(matrix.OffsetX * Dpi)) < 1e-7 &&
                 Math.Abs(matrix.OffsetY * Dpi - Math.Round(matrix.OffsetY * Dpi)) < 1e-7, "1:1 pixel alignment");
+            Require(!CanDragImage(picture, centre) && PhotoDragPaths(Current, true).Single() == Current.FileName,
+                "Zoomed main image should pan while its thumbnail can still be dragged out");
             pan += new Vector(32, 0);
             LayoutImage();
             root.UpdateLayout();
@@ -1094,8 +1122,15 @@ namespace Luce
             Height = 560;
             await Task.Delay(100);
             var first = panes[0];
+            Require(panes.All(p => CanDragImage(p.PhotoView, new Point(1, 1))), "Fit panes must support drag-out");
+            Activate(panes[1]);
+            Require(PhotoDragPaths(panes[1].PhotoView.Item, false).Single() == photos[panes[1].Index].FileName &&
+                PhotoDragPaths(first.PhotoView.Item, false) == null, "Wrong comparison file selected");
+            Activate(first);
             var frames = panes.Select(p => GraphBounds(p.Graph)).ToArray();
             ZoomPanes(first, 3, null, false);
+            Require(!CanDragImage(first.PhotoView, new Point(1, 1)) && CanDragImage(panes[1].PhotoView, new Point(1, 1)),
+                "Zooming one pane should preserve drag-out on the other");
             Require(panes[1].Ratio == 1, "Independent zoom affected a neighbour");
             ZoomPanes(first, 12, null, true);
             Require(panes.All(p => p.Ratio > 1), "Linked zoom");
