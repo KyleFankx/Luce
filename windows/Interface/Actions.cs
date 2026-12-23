@@ -27,7 +27,7 @@ namespace Luce
         readonly HashSet<string> favorites = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         string FavoritesFile { get { return Path.Combine(directory, "favorites.txt"); } }
 
-        // During replacement the previous image is still visible, but keys target the new list.
+        // A replacement can leave the previous image on screen while the new list loads.
         bool SelectionReady()
         {
             if (ReplacingLibrary) { Notify("正在打开新列表，请稍后再操作"); return false; }
@@ -247,7 +247,9 @@ namespace Luce
             {
                 var dialog = new PrintDialog();
                 if (dialog.ShowDialog() != true) return;
-                var data = await Task.Run(() => Decoder.Load(item.FileName, 0));
+                // Print in source space, with the same RAW corrections as the viewer.
+                var colors = new ColorPipeline(lensCorrection: lensCorrection);
+                var data = await Task.Run(() => Decoder.Load(item.FileName, 0, colors));
                 var image = new Image
                 {
                     Source = data.Image,
@@ -348,6 +350,12 @@ namespace Luce
                 field("拍摄时间", d.Date);
                 field("相机", d.Camera);
                 field("镜头", d.Lens);
+                if (d.Sensor || d.Embedded)
+                {
+                    string status = d.Embedded ? "机内预览不重复校正" : d.LensCorrection;
+                    if (Current.Original == null) status = "正在解码…";
+                    field("镜头配置文件校正", lensCorrection ? status : "已关闭");
+                }
                 field("拍摄参数", d.Exposure);
             }
 

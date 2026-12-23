@@ -9,6 +9,20 @@ using System.Windows.Media.Imaging;
 
 namespace Luce
 {
+    static class Srgb
+    {
+        internal static double Linear(double x)
+        {
+            return x <= .04045 ? x / 12.92 : Math.Pow((x + .055) / 1.055, 2.4);
+        }
+
+        internal static byte Encode(double x)
+        {
+            x = Math.Max(0, Math.Min(1, x));
+            return (byte)Math.Round(255 * (x < .0031308 ? 12.92 * x : 1.055 * Math.Pow(x, 1 / 2.4) - .055));
+        }
+    }
+
     sealed class ColorPipeline
     {
         public static readonly string[] Names =
@@ -35,9 +49,17 @@ namespace Luce
         public readonly int Source;
         public readonly string Monitor;
         public readonly DateTime Modified;
-        public ColorPipeline(int source = 0, string monitor = null)
+        public readonly bool LensCorrection;
+
+        public bool SameDisplay(ColorPipeline other)
+        {
+            return Source == other.Source && Monitor == other.Monitor && Modified == other.Modified;
+        }
+
+        public ColorPipeline(int source = 0, string monitor = null, bool lensCorrection = true)
         {
             Source = source;
+            LensCorrection = lensCorrection;
             Monitor = monitor;
             if (monitor != null)
                 Modified = File.GetLastWriteTimeUtc(monitor);
@@ -91,7 +113,7 @@ namespace Luce
             long area = (long)pixels.PixelWidth * pixels.PixelHeight;
             int parts = Math.Min(8, Environment.ProcessorCount / 3);
             if (parts >= 3 && area >= 16000000 && area <= 64000000 && pixels.PixelHeight >= parts &&
-                pixels.IsFrozen && (pixels.Format == PixelFormats.Bgr32 || pixels.Format == PixelFormats.Bgr24))
+                pixels.IsFrozen && (pixels.Format == PixelFormats.Bgr32 || pixels.Format == PixelFormats.Bgr24 || pixels.Format == PixelFormats.Rgb24))
             {
                 try { return ConvertBands(pixels, from, to, parts); }
                 catch (AggregateException error)
@@ -150,12 +172,12 @@ namespace Luce
         static extern bool GetICMProfile(IntPtr dc, ref int length, StringBuilder path);
         [DllImport("gdi32.dll")]
         static extern bool DeleteDC(IntPtr dc);
-        public static ColorPipeline ForWindow(IntPtr handle, int source)
+        public static ColorPipeline ForWindow(IntPtr handle, int source, bool lensCorrection)
         {
             var m = new MonitorInfo { Size = Marshal.SizeOf(typeof(MonitorInfo)) };
-            if (!GetMonitorInfo(MonitorFromWindow(handle, 2), ref m)) return new ColorPipeline(source);
+            if (!GetMonitorInfo(MonitorFromWindow(handle, 2), ref m)) return new ColorPipeline(source, null, lensCorrection);
             var dc = CreateDC("DISPLAY", m.Device, null, IntPtr.Zero);
-            if (dc == IntPtr.Zero) return new ColorPipeline(source);
+            if (dc == IntPtr.Zero) return new ColorPipeline(source, null, lensCorrection);
             try
             {
                 int n = 1024;
@@ -164,10 +186,10 @@ namespace Luce
                 {
                     string filename = name.ToString();
                     if (!string.Equals(Path.GetFileName(filename), "sRGB Color Space Profile.icm", StringComparison.OrdinalIgnoreCase))
-                        return new ColorPipeline(source, filename);
+                        return new ColorPipeline(source, filename, lensCorrection);
                 }
 
-                return new ColorPipeline(source);
+                return new ColorPipeline(source, null, lensCorrection);
             }
             finally
             {

@@ -39,7 +39,6 @@ namespace Luce
                 viewer.Loaded += delegate { viewer.Open(args); };
             viewer.Loaded += delegate { viewer.StartUpdateCheck(); };
             app.Run(viewer);
-            viewer.FinishUpdate();
         }
 
         public Viewer(string dataDirectory = null)
@@ -47,7 +46,6 @@ namespace Luce
             directory = dataDirectory ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Luce");
             cache = new PhotoCache(LoadedPhoto);
             ratings = new RatingQueue(RatingFailed);
-            nextStep.Tick += delegate { nextStep.Stop(); Advance(); };
             ReadPreferences();
             SetupShortcuts();
             Layout();
@@ -62,10 +60,12 @@ namespace Luce
             root.Focusable = true;
             root.FocusVisualStyle = null;
             FocusManager.SetFocusedElement(this, root);
-            Activated += delegate { if (!IsKeyboardFocusWithin) FocusViewer(); };
+            Activated += delegate { cache.Background = false; FocusViewer(); };
             photoArea.PreviewMouseDown += delegate { FocusViewer(); };
             film.PreviewMouseDown += delegate { centerAfterResize = false; FocusViewer(); };
             PreviewKeyDown += OnKey;
+            PreviewKeyUp += (s, e) => ReleaseStep(e.Key == Key.System ? e.SystemKey : e.Key);
+            Deactivated += delegate { cache.Background = true; ReleaseStep(pendingKey); };
             Closing += OnClosing;
             slide.Tick += delegate
             {
@@ -143,6 +143,7 @@ namespace Luce
                 SetGraph(graph, null);
                 loading.Text = filename.Text = summary.Text = position.Text = folderAddress.Text = "";
                 filename.ToolTip = position.ToolTip = folderAddress.ToolTip = null;
+                UpdateCapture(null);
                 Title = "Luce";
                 Plan();
             }
@@ -152,13 +153,15 @@ namespace Luce
         {
             var onScreen = Comparing ? panes.Select(p => photos[p.Index]).ToArray() :
                 pendingIndex >= 0 ? new[] { Current } : new Photo[0];
-            int travel = pendingIndex < 0 ? direction : Math.Sign(pendingIndex - index);
             cache.ShowHistogram = showGraph;
-            cache.Plan(photos, pendingIndex < 0 ? index : pendingIndex, travel, FirstVisible, LastVisible, onScreen);
+            cache.Plan(photos, index, direction, FirstVisible, LastVisible, onScreen, pendingIndex);
         }
 
         void BindPhoto(PhotoImage view, Photo photo)
         {
+            // A RAW settings change can replace the same photo in several panes.
+            if (photo != null && photo == view.Item && !photo.LoadFinished && photo.DisplayImage == null &&
+                Photo.IsRaw(photo.FileName)) return;
             SetPhoto(view, photo, photo == null ? null : photo.DisplayImage);
         }
 
@@ -189,7 +192,7 @@ namespace Luce
 
         void ScheduleResize()
         {
-            centerAfterResize = true;
+            centerAfterResize = !resizingStrip;
             resize.Stop();
             resize.Start();
         }
@@ -202,6 +205,7 @@ namespace Luce
             UpdateGraph();
             loading.Text = p.Broken ? "无法预览此照片，请检查文件或系统解码器" : "";
             var d = p.Data;
+            UpdateCapture(d);
             string format = Path.GetExtension(p.FileName).TrimStart('.').ToUpperInvariant();
             summary.Text = d == null ? "" : format + (d.Embedded ? " 机内预览" : "") +
                 "    ·    " + d.W + " × " + d.H + "    ·    " + d.Size;

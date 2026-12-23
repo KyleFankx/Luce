@@ -75,6 +75,7 @@ namespace Luce
                 data.Camera = raw.Camera ?? data.Camera;
                 data.Lens = raw.Lens ?? data.Lens;
                 data.Date = raw.Date ?? data.Date;
+                if (raw.FullExposure || string.IsNullOrEmpty(data.Exposure)) data.Exposure = raw.Exposure;
                 if (raw.Color != 0)
                     data.ExifColor = raw.Color;
             }
@@ -150,7 +151,7 @@ namespace Luce
                     data.Camera = data.Camera ?? info.Camera;
                     data.Lens = data.Lens ?? info.Lens;
                     data.Date = data.Date ?? info.Date;
-                    data.Exposure = info.Exposure;
+                    if (string.IsNullOrEmpty(data.Exposure)) data.Exposure = info.Exposure;
                 }
             }
             catch (Exception e) { System.Diagnostics.Trace.TraceWarning("RAW metadata: " + e.Message); }
@@ -204,15 +205,18 @@ namespace Luce
                 // Background originals use sensor pixels. Embedded JPEGs remain
                 // available for the filmstrip, AI, manual comparison and unsupported RAWs.
                 bool known = RawPreview.Supports(path);
-                var raw = known ? RawPreview.Find(path, file) : null;
+                var metadata = known ? RawPreview.Parse(path, file) : null;
+                var raw = metadata != null && metadata.HasPreview ? metadata : null;
                 // DNG may contain a TIFF-indexed JPEG or a nonstandard preview.
                 bool generic = !known || string.Equals(Path.GetExtension(path), ".dng", StringComparison.OrdinalIgnoreCase);
                 if (edge == 0 && !embeddedOnly)
                 {
                     try
                     {
-                        var sensor = RawDecoder.Load(localPath, edge, colors, thumbnail, measure, raw, bytes);
-                        if (raw != null) ReadCameraInfo(path, bytes, raw, sensor.Data);
+                        var sensor = RawDecoder.Load(localPath, edge, colors, thumbnail, measure, metadata, bytes);
+                        if (raw != null && (sensor.Data.Camera == null || sensor.Data.Date == null ||
+                            sensor.Data.Lens == null || !raw.FullExposure))
+                            ReadCameraInfo(path, bytes, raw, sensor.Data);
                         return sensor;
                     }
                     catch (Exception e)

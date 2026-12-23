@@ -152,6 +152,8 @@ namespace Luce
         readonly PhotoImage picture = new PhotoImage();
         readonly TextBlock filename = Label("Luce", 13), summary = Label("", 11.5, Dim), position = Label("", 12);
         readonly DockPanel photoStatus = new DockPanel { HorizontalAlignment = HorizontalAlignment.Left, ClipToBounds = true };
+        readonly DockPanel captureStatus = new DockPanel { HorizontalAlignment = HorizontalAlignment.Right, ClipToBounds = true };
+        readonly TextBlock capture = Label("", 11.5, Dim);
         readonly TextBlock folderAddress = Label("", 11.5, Dim);
         readonly TextBlock loading = Label("", 14, Dim), notice = Label("", 13), emptyTitle = Label("Luce", 27);
         readonly Border message = new Border
@@ -232,6 +234,7 @@ namespace Luce
             Place(root, header).Height = 45;
             Place(root, stage, 1);
             Place(root, film, 2);
+            Place(root, stripGrip, 2);
             Place(root, footer, 3).Height = 34;
             footer.Background = header.Background = Ink("#202022");
             Place(header, new Border { Height = 1, VerticalAlignment = VerticalAlignment.Bottom, Background = Ink("#0D0D0E") });
@@ -244,7 +247,7 @@ namespace Luce
             {
                 root.Margin = WindowState == WindowState.Maximized && !fullScreen ? new Thickness(8) : new Thickness(0);
             };
-            root.SizeChanged += delegate { AdaptLayout(); };
+            root.SizeChanged += delegate { AdaptLayout(); ScheduleResize(); };
             stage.SizeChanged += delegate { PlacePanel(); };
             DpiChanged += delegate (object sender, DpiChangedEventArgs e)
             {
@@ -294,7 +297,7 @@ namespace Luce
             meter.TextAlignment = TextAlignment.Right;
             meter.Foreground = Ink("#B9B9BE");
             meter.Visibility = Visibility.Collapsed;
-            settingsButton = ActionButton(viewTools, "settings-2", "设置  Ctrl + ,", Settings);
+            BuildSettingsButton();
             activeTools.Add(screenButton = ActionButton(viewTools, "expand", "全屏  F11", Fullscreen));
             windowButtons.Add(ActionButton(viewTools, "minus", "最小化", delegate { WindowState = WindowState.Minimized; }, 48, null, 16));
             windowButtons.Add(ActionButton(viewTools, "square", "最大化或还原", delegate
@@ -316,7 +319,6 @@ namespace Luce
                 if (Comparing) return;
                 LayoutImage(animate);
                 if (picture.MotionState.Moving) QueueZoom();
-                ScheduleResize();
             };
             Place(photoArea, loading).HorizontalAlignment = HorizontalAlignment.Center;
             loading.IsHitTestVisible = false;
@@ -327,11 +329,7 @@ namespace Luce
             Arrow(true);
             Place(photoArea, board);
             BuildLoadingBar();
-            board.SizeChanged += delegate
-            {
-                ArrangePanes(false);
-                ScheduleResize();
-            };
+            board.SizeChanged += delegate { ArrangePanes(false); };
             exitScreen = ActionButton(stage, "shrink", "退出全屏  Esc", Fullscreen, 36, null, 18);
             exitScreen.Background = Ink("#B91A1A1C");
             exitScreen.HorizontalAlignment = HorizontalAlignment.Right;
@@ -343,6 +341,21 @@ namespace Luce
             notice.TextAlignment = TextAlignment.Center;
             message.Child = notice;
             Place(stage, message);
+        }
+
+        void UpdateCapture(PhotoData data)
+        {
+            string date = data == null ? null : data.Date;
+            DateTime time;
+            var invariant = System.Globalization.CultureInfo.InvariantCulture;
+            bool parsed = DateTime.TryParseExact(date, "yyyy:MM:dd HH:mm:ss", invariant,
+                System.Globalization.DateTimeStyles.None, out time);
+            if (parsed) date = time.ToString("yyyy-MM-dd HH:mm:ss", invariant);
+            string exposure = data == null ? null : data.Exposure;
+            string full = string.Join("    ·    ", new[] { exposure, date }.Where(t => !string.IsNullOrWhiteSpace(t)));
+            capture.ToolTip = full.Length > 0 ? full : null;
+            capture.Text = parsed && !string.IsNullOrEmpty(exposure) && root.ActualWidth < 1380
+                ? time.ToString("HH:mm:ss", invariant) + "   ·   " + exposure : full;
         }
 
         void BuildFooter()
@@ -364,7 +377,13 @@ namespace Luce
                 stars[i] = ActionButton(rating, "star", n + " 星    0 清除评分", delegate { Rate(n); }, 24);
             }
 
-            zoomTools = Place(footer, Line(HorizontalAlignment.Right));
+            var right = Place(footer, captureStatus);
+            zoomTools = Line(HorizontalAlignment.Right);
+            DockPanel.SetDock(zoomTools, Dock.Right);
+            right.Children.Add(zoomTools);
+            right.Children.Add(capture);
+            capture.TextAlignment = TextAlignment.Right;
+            capture.Margin = new Thickness(0, 0, 12, 0);
             zoomTools.Margin = new Thickness(0, 0, 7, 0);
             fitButton = ActionButton(zoomTools, "scan", "适应窗口  Ctrl + 0", Fit, 32, null, 15);
             zoomText = ActionButton(zoomTools, null, "原始大小 / 适应窗口  空格键", delegate { ToggleZoom(null); }, 62, "100%");
@@ -446,6 +465,9 @@ namespace Luce
             position.MaxWidth = Math.Min(140, Math.Max(50, w / 2 - 177));
             ShowTool(scale, w >= 790);
             ShowTool(fitButton, w >= 575);
+            captureStatus.Width = Math.Max(0, w / 2 - 76);
+            ShowTool(capture, w >= 995);
+            UpdateCapture(Current == null ? null : Current.Data);
             ResizeStrip(w, h);
             PlacePanel();
         }

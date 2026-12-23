@@ -1,79 +1,95 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Threading;
 
 namespace Luce
 {
     partial class Viewer
     {
-        // A direct click names a photo. Arrows count steps from that photo (or the
-        // current one), so inserting files cannot silently lengthen a key sequence.
-        int pendingIndex = -1, queuedSteps;
-        bool pendingPane, pendingStep, awaitingPaint;
+        // A tap survives key-up. Repeated steps only belong to the held key.
+        int pendingIndex = -1;
+        bool pendingPane, pendingStep, awaitingPaint, repeating;
+        Key pendingKey;
         Photo Pending { get { return pendingIndex < 0 ? null : photos[pendingIndex]; } }
-        bool Navigating { get { return queuedSteps != 0 || pendingIndex >= 0; } }
+        bool Navigating { get { return pendingIndex >= 0; } }
         bool FrameReady { get { return !awaitingPaint && Current != null && Current.LoadFinished; } }
-        int TargetIndex { get { return OffsetBy(queuedSteps); } }
-        readonly DispatcherTimer nextStep = new DispatcherTimer(DispatcherPriority.Background);
-        readonly Stopwatch displayed = new Stopwatch();
+        int? paintedAt;
 
-        void Move(int amount)
+        // WPF may still have a key-up waiting in the input queue after a costly frame.
+        [DllImport("user32.dll")]
+        static extern short GetAsyncKeyState(int virtualKey);
+
+        bool Held(Key key)
         {
-            Stop();
-            if (ReplacingLibrary) openingSteps.Add(amount);
-            else QueueStep(amount);
+            return IsActive && key != Key.None && GetAsyncKeyState(KeyInterop.VirtualKeyFromKey(key)) < 0;
         }
 
-        int OffsetBy(int steps)
+        void Move(int step, Key key = Key.None, bool repeat = false, int? timestamp = null)
         {
-            bool direct = pendingIndex >= 0 && !pendingStep;
-            int n = direct ? pendingIndex : index;
-            if (!(direct ? pendingPane : Comparing)) return n + steps;
-
-            // Other comparison panes are pinned and do not consume a key press.
-            int sign = Math.Sign(steps);
-            for (int i = 0; i < Math.Abs(steps); i++)
+            if (busy || exiting || ReplacingLibrary || step == 0) return;
+            if (Navigating)
             {
-                do { n += sign; } while (n != index && panes.Any(p => p.Index == n));
+                if (repeat && key == pendingKey) repeating = true;
+                return;
             }
+            if (!FrameReady) return;
+            // Compare when the key was pressed, not when the dispatcher caught up.
+            if (paintedAt.HasValue && timestamp.HasValue)
+            {
+                int now = Environment.TickCount;
+                uint frameAge = unchecked((uint)(now - paintedAt.Value));
+                uint inputAge = unchecked((uint)(now - timestamp.Value));
+                if (inputAge > frameAge || (repeat && frameAge - inputAge < 180)) return;
+            }
+            if (repeat && !Held(key)) return;
+            Stop();
+            int n = Neighbor(step);
+            if (n < 0 || n >= photos.Count) return;
+            pendingStep = true;
+            pendingKey = key;
+            repeating = repeat;
+            Present(n, Comparing);
+        }
+
+        int Neighbor(int step)
+        {
+            int n = index;
+            do { n += step; } while (panes.Any(p => p.Index == n));
             return n;
+        }
+
+        void ReleaseStep(Key key)
+        {
+            if (key != pendingKey) return;
+            if (repeating) StopNavigation();
+            pendingKey = Key.None;
         }
 
         void ReindexSelection(List<Photo> merged)
         {
             var waiting = Pending;
+            int step = Math.Sign(pendingIndex - index);
             foreach (var pane in panes) pane.Index = merged.IndexOf(photos[pane.Index]);
             index = merged.IndexOf(Current);
             photos = merged;
-            if (waiting != null) pendingIndex = merged.IndexOf(waiting);
-            // Adding to favorites can also change the order of the existing items.
-            int target = TargetIndex;
-            if (target < 0 || target >= photos.Count) ClearPending();
-            else if (waiting != null && pendingStep && pendingIndex != OffsetBy(Math.Sign(queuedSteps)))
+            if (waiting == null) return;
+            pendingIndex = merged.IndexOf(waiting);
+            // A click follows its photo. An arrow still means the nearest unpinned frame.
+            if (!pendingStep) return;
+            int neighbor = Neighbor(step);
+            if (pendingIndex != neighbor)
             {
                 if (scanning == waiting) CancelScan();
-                pendingIndex = -1;
+                pendingIndex = neighbor;
                 HideLoadingBar();
+                Present(pendingIndex, pendingPane);
             }
         }
 
-        void QueueStep(int step)
-        {
-            if (busy || exiting || Current == null || step == 0) return;
-            int n = OffsetBy(queuedSteps + step);
-            if (n < 0 || n >= photos.Count) return;
-            if (n == index) { StopNavigation(); return; }
-            queuedSteps += step;
-            Advance();
-            if (Navigating) UpdatePosition();
-        }
-
-        // Wait for a WPF frame, then give even a backlogged photo time on screen.
-        // The timer only runs while catching up. It never drives normal playback.
         void AwaitPaint()
         {
             if (awaitingPaint || exiting) return;
@@ -85,28 +101,13 @@ namespace Luce
         {
             CompositionTarget.Rendering -= Painted;
             awaitingPaint = false;
-            displayed.Restart();
+            paintedAt = Environment.TickCount;
             // A slow read must not consume the next slide's viewing time.
             if (slide.IsEnabled)
             {
                 slide.Stop();
                 slide.Start();
             }
-            Advance();
-        }
-
-        void Advance()
-        {
-            if (queuedSteps == 0 || pendingIndex >= 0 || busy || exiting || !FrameReady) return;
-            const int minVisibleMs = 200;
-            long remaining = minVisibleMs - displayed.ElapsedMilliseconds;
-            if (displayed.IsRunning && remaining > 0)
-            {
-                nextStep.Interval = TimeSpan.FromMilliseconds(remaining);
-                nextStep.Start();
-                return;
-            }
-            Present(OffsetBy(Math.Sign(queuedSteps)), Comparing);
         }
 
         void CancelNavigation()
@@ -114,16 +115,15 @@ namespace Luce
             ClearPending();
             if (awaitingPaint) CompositionTarget.Rendering -= Painted;
             awaitingPaint = false;
-            displayed.Reset();
+            paintedAt = null;
         }
 
-        // Reversing an arrow cancels the destination, not the active frame's paint.
         void ClearPending()
         {
-            nextStep.Stop();
             if (scanning != null && scanning == Pending) CancelScan();
-            queuedSteps = 0;
             pendingIndex = -1;
+            pendingKey = Key.None;
+            pendingStep = repeating = false;
             HideLoadingBar();
         }
 
@@ -146,7 +146,7 @@ namespace Luce
         void Present(int n, bool keepPanes)
         {
             if (n < 0 || n >= photos.Count || busy || exiting) return;
-            bool arrow = pendingIndex < 0 ? queuedSteps != 0 : pendingStep;
+            if (Navigating && repeating && !Held(pendingKey)) { StopNavigation(); return; }
             var target = photos[n];
             bool onScreen = n == index || panes.Any(p => p.Index == n);
 
@@ -155,19 +155,16 @@ namespace Luce
             if (!onScreen && Current != null && Current.Original != null && !target.Broken &&
                 (target.Original == null || NeedsHdr(target)))
             {
-                pendingStep = arrow;
                 pendingIndex = n;
                 pendingPane = keepPanes;
                 if (pendingStep && !loadDelay.IsEnabled && !loadTrack.IsVisible) loadDelay.Start();
-                if (!pendingStep) UpdatePosition();
+                UpdatePosition();
                 Plan();
                 if (NeedsHdr(target)) ScanNext();
                 return;
             }
 
-            pendingIndex = -1;
-            HideLoadingBar();
-            if (arrow) queuedSteps -= Math.Sign(queuedSteps);
+            ClearPending();
             if (keepPanes && !onScreen)
             {
                 var active = ActivePane;

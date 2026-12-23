@@ -24,7 +24,14 @@ jobs:
       - name: Run offline WPF regression suite
         run: .\tests\Run.ps1
       - name: Package MSI and write SHA-256 sums
-        run: .\packaging\Package.ps1
+        run: |
+          .\packaging\Package.ps1
+          $version = (Get-Content VERSION -Raw).Trim()
+          $sums = Get-Content dist\SHA256SUMS.txt
+          foreach ($name in 'Luce.exe', "Luce-$version-x64.msi") {
+            $hash = (Get-FileHash -LiteralPath "dist\$name").Hash
+            if ($sums -notcontains "$hash  $name") { throw "Checksum mismatch for $name" }
+          }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Luce-windows-x64

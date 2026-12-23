@@ -25,11 +25,16 @@ namespace Luce
         {
             get
             {
-                int embedded = cache.EmbeddedCount;
-                return "已加载 " + cache.LoadedCount + " 张    ·    原图就绪 " + (cache.Ready - embedded) + " 张" +
+                int embedded = cache.EmbeddedCount, failed = cache.FailedCount;
+                if (cache.RenderTarget == 0) return "未打开照片";
+                return "已加载 " + cache.LoadedCount + " / " + cache.LoadTarget + "    ·    画面就绪 " + cache.Ready + " / " + cache.RenderTarget +
+                    "\n缓存 " + (cache.Used / 1073741824.0).ToString("0.00") + " / " +
+                    (cache.Capacity / 1073741824.0).ToString("0.00") + " GiB    ·    含当前画面" +
+                    (embedded > 0 ? "\n其中 " + embedded + " 张 RAW 使用机内预览" : "") +
+                    (failed > 0 ? "\n有 " + failed + " 张读取或解码失败" : "") +
                     (cache.Policy.Automatic ? "\n当前预加载    前 " + cache.Before + "    后 " + cache.After : "") +
-                    (embedded > 0 ? "\n另有 " + embedded + " 张 RAW 使用机内预览" : "") +
-                    (cache.MemoryLimited ? "\n可用内存较少，暂缓预加载远处的原图" : "");
+                    (cache.RenderLimited || cache.ReadLimited ? "\n" + cache.LimitReason +
+                        (cache.RenderLimited ? "，已缩小预渲染范围" : "，已缩小文件预读范围") : "");
             }
         }
 
@@ -152,6 +157,14 @@ namespace Luce
             });
             hdrSwitch = Switch("HDR 色调映射预览", "hdr", ToggleHdr);
             hdrSwitch.IsEnabled = Current != null;
+            var lens = Switch("RAW 镜头配置文件校正", null, delegate
+            {
+                lensCorrection = !lensCorrection;
+                SavePreferences();
+                CheckDisplay();
+            });
+            lens.IsChecked = lensCorrection;
+            lens.ToolTip = "只使用 RAW 自带的畸变和暗角数据，缺少的项目保持原样。原文件不变。";
             UpdatePreviewControls();
 
             Section("照片源色彩空间");
@@ -204,6 +217,24 @@ namespace Luce
                     next.RenderBefore != old.RenderBefore || next.RenderAfter != old.RenderAfter) ApplyPreload(next);
             };
             foreach (var box in new[] { before, after, left, right }) box.LostKeyboardFocus += apply;
+            var memoryRow = Line(HorizontalAlignment.Right);
+            var limit = NumberBox(cache.MemoryGiB, "缓存内存上限（GiB）");
+            limit.ToolTip = "0 为自动，最多使用系统物理内存的 2/3。手动可设 1–" + OriginalMemory.MaxGiB +
+                " GiB。\n优先保留当前和对比照片。右上角为进程总工作集，包含界面及解码临时内存。";
+            limit.LostKeyboardFocus += delegate
+            {
+                int value = CountValue(limit, cache.MemoryGiB);
+                if (value >= 0 && value <= OriginalMemory.MaxGiB && value != cache.MemoryGiB)
+                {
+                    cache.MemoryGiB = value;
+                    ApplyPreload(cache.Policy);
+                }
+                limit.Text = cache.MemoryGiB.ToString();
+            };
+            memoryRow.Children.Add(Label("0 自动    ", 12, Dim));
+            memoryRow.Children.Add(limit);
+            memoryRow.Children.Add(Label(" GiB", 12, Dim));
+            fields.Children.Add(SettingRow("缓存内存上限", memoryRow));
             Switch("慢速存储时自动扩展预加载", null, delegate
             {
                 ApplyPreload(cache.Policy.Reset(!cache.Policy.Automatic));
@@ -223,18 +254,25 @@ namespace Luce
             var name = Label(side, 12, Dim);
             name.Margin = new Thickness(9, 0, 6, 0);
             row.Children.Add(name);
+            var box = NumberBox(count, label + side + "方张数");
+            box.ToolTip = "0–" + PreloadPolicy.MaxCount + " 张，回车确认";
+            row.Children.Add(box);
+            row.Children.Add(Label(" 张", 12, Dim));
+            return box;
+        }
+
+        TextBox NumberBox(int count, string label)
+        {
             var box = new TextBox
             {
                 Text = count.ToString(), Width = 44, Height = 26, MaxLength = 3,
                 Background = Ink("#141416"), Foreground = White, CaretBrush = White,
                 BorderBrush = Ink("#3B3B40"), VerticalContentAlignment = VerticalAlignment.Center,
-                TextAlignment = TextAlignment.Center, ToolTip = "0–" + PreloadPolicy.MaxCount + " 张，回车确认"
+                TextAlignment = TextAlignment.Center
             };
-            AutomationProperties.SetName(box, label + side + "方张数");
+            AutomationProperties.SetName(box, label);
             box.PreviewTextInput += (s, e) => e.Handled = !System.Text.RegularExpressions.Regex.IsMatch(e.Text, "^[0-9]+$");
             box.PreviewKeyDown += (s, e) => { if (e.Key == Key.Enter) { e.Handled = true; FocusViewer(); } };
-            row.Children.Add(box);
-            row.Children.Add(Label(" 张", 12, Dim));
             return box;
         }
 

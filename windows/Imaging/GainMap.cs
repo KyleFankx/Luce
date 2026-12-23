@@ -113,17 +113,6 @@ namespace Luce
             return null;
         }
 
-        static double Linear(double x)
-        {
-            return x <= .04045 ? x / 12.92 : Math.Pow((x + .055) / 1.055, 2.4);
-        }
-
-        static byte Encode(double x)
-        {
-            x = Math.Max(0, Math.Min(1, x));
-            return (byte)Math.Round(255 * (x < .0031308 ? 12.92 * x : 1.055 * Math.Pow(x, 1 / 2.4) - .055));
-        }
-
         // LUTs map each (gain, component) pair to both an exposure bin and a display value.
         void Render(BitmapSource source, PhotoData data, ColorPipeline colors, ColorContext profile, CancellationToken token)
         {
@@ -132,12 +121,12 @@ namespace Luce
             for (int c = 0; c < 3; c++)
                 for (int i = 0; i < 65536; i++)
                 {
-                    double intensity = (Linear((i & 255) / 255.0) + sdrOffset[c]) * gains[c][i >> 8] - hdrOffset[c];
+                    double intensity = (Srgb.Linear((i & 255) / 255.0) + sdrOffset[c]) * gains[c][i >> 8] - hdrOffset[c];
                     int address = c * 65536 + i;
-                    bins[address] = intensity <= 1 ? Encode(intensity) : (ushort)Math.Min(511, 256 + (int)(64 * Math.Log(intensity, 2)));
+                    bins[address] = intensity <= 1 ? Srgb.Encode(intensity) : (ushort)Math.Min(511, 256 + (int)(64 * Math.Log(intensity, 2)));
                     // Smooth shoulder above middle grey for an SDR desktop composition surface.
                     double t = Math.Max(0, intensity - .55);
-                    display[address] = Encode(intensity <= .55 ? intensity : .55 + .45 * t / (.45 + t));
+                    display[address] = Srgb.Encode(intensity <= .55 ? intensity : .55 + .45 * t / (.45 + t));
                 }
 
             int w = source.PixelWidth, h = source.PixelHeight;

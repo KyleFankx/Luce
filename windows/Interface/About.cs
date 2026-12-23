@@ -23,8 +23,10 @@ namespace Luce
             Place(product, name);
             Place(product, Label(version + "   /   Windows x64", 12, Dim)).HorizontalAlignment = HorizontalAlignment.Right;
             fields.Children.Add(product);
-            Switch("自动更新", null, ToggleUpdates).IsChecked = autoUpdate;
-            updateStatus = Caption(updateMessage);
+            Switch("自动检查更新", null, ToggleUpdates).IsChecked = autoUpdate;
+            updateStatus = Caption("");
+            updateStatus.MouseLeftButtonUp += delegate { OpenRelease(); };
+            SetUpdateStatus(updateMessage, newerTag);
             Component("Luce · GPLv3", "© 2026 KyleFankx · 无担保，可按许可修改和分发", "GPL-3.0-only", "gpl",
                 "https://github.com/KyleFankx/Luce");
             Caption("JPG 星级写入照片元数据，RAW 使用同名 .xmp，其他格式使用完整文件名加 .xmp。旋转仅影响本次预览。");

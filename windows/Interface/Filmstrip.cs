@@ -19,7 +19,16 @@ namespace Luce
         };
         readonly Canvas track = new Canvas { Height = 53, Background = Brushes.Transparent };
         readonly Dictionary<int, FilmTile> cells = new Dictionary<int, FilmTile>();
-        int pitch = 75;
+        const int MaxPitch = 272;
+        readonly Border stripGrip = new Border
+        {
+            Height = 8, Margin = new Thickness(0, -5, 0, 0), VerticalAlignment = VerticalAlignment.Top,
+            Background = Brushes.Transparent, Cursor = Cursors.SizeNS, ToolTip = "上下拖动调整胶片带，双击恢复默认",
+            Child = new Border { Height = 1, Background = Dim, Opacity = 0 }
+        };
+        int pitch = 75, preferredPitch;
+        bool resizingStrip;
+        double dragStart, stripAnchor, anchorX;
         double stripOffset;
         bool showStrip = true, centerAfterResize;
         int FirstVisible { get { return film.IsVisible ? Math.Max(0, (int)(film.HorizontalOffset / pitch) - 1) : 0; } }
@@ -39,15 +48,14 @@ namespace Luce
             readonly TextBlock score = Label("", 9, Yellow);
             public readonly Photo Item;
             int turns;
-            public FilmTile(Photo photo, double width, double height)
+            public FilmTile(Photo photo)
             {
                 RenderOptions.SetBitmapScalingMode(image, BitmapScalingMode.HighQuality);
                 Item = photo;
-                Width = width;
-                Height = height;
                 BorderThickness = new Thickness(1.5);
                 CornerRadius = new CornerRadius(1);
                 Cursor = Cursors.Hand;
+                score.IsHitTestVisible = false;
                 score.HorizontalAlignment = HorizontalAlignment.Left;
                 score.VerticalAlignment = VerticalAlignment.Bottom;
                 score.Background = Ink("#DA151513");
@@ -86,11 +94,45 @@ namespace Luce
             film.Template = (ControlTemplate)Resources["FilmTemplate"];
             film.Resources[typeof(ScrollBar)] = (Style)Resources["FilmScrollStyle"];
             film.Content = track;
+            stripGrip.SetBinding(VisibilityProperty, new System.Windows.Data.Binding("Visibility") { Source = film });
+            stripGrip.MouseEnter += delegate { stripGrip.Child.Opacity = .65; };
+            stripGrip.MouseLeave += delegate { stripGrip.Child.Opacity = 0; };
+            stripGrip.MouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                // Keep the centre of the visible strip stable even after a manual scroll.
+                anchorX = Math.Min(film.ActualWidth, track.Width) / 2;
+                stripAnchor = (stripOffset + anchorX) / pitch;
+                if (e.ClickCount == 2)
+                {
+                    preferredPitch = 0;
+                    ResizeStrip(root.ActualWidth, root.ActualHeight);
+                    ScrollStripTo(stripAnchor * pitch - anchorX);
+                    SavePreferences();
+                    return;
+                }
+                dragStart = e.GetPosition(root).Y + pitch / 1.5;
+                resizingStrip = stripGrip.CaptureMouse();
+            };
+            stripGrip.MouseMove += delegate(object sender, MouseEventArgs e)
+            {
+                if (!resizingStrip) return;
+                SetStripSize((int)Math.Round((dragStart - e.GetPosition(root).Y) * 1.5));
+            };
+            stripGrip.MouseLeftButtonUp += delegate { stripGrip.ReleaseMouseCapture(); };
+            stripGrip.LostMouseCapture += delegate
+            {
+                if (!resizingStrip) return;
+                resizingStrip = false;
+                centerAfterResize = false;
+                SavePreferences();
+                Plan();
+            };
             film.ScrollChanged += delegate
             {
                 stripOffset = film.HorizontalOffset;
                 PaintStrip();
-                Plan();
+                if (!resizingStrip) Plan();
             };
             film.PreviewMouseWheel += delegate (object s, MouseWheelEventArgs e)
             {
@@ -107,14 +149,33 @@ namespace Luce
             track.Width = photos.Count * pitch;
         }
 
+        void SetStripSize(int size)
+        {
+            int max = Math.Min(MaxPitch, (int)(root.ActualHeight * .48));
+            preferredPitch = Math.Max(48, Math.Min(max, size));
+            ResizeStrip(root.ActualWidth, root.ActualHeight);
+        }
+
         void ResizeStrip(double width, double height)
         {
-            int next = Math.Min(width < 660 ? 60 : 75, Math.Max(54, (int)Math.Round(height * .105)));
+            int next = preferredPitch == 0
+                ? Math.Min(width < 660 ? 60 : 75, Math.Max(54, (int)Math.Round(height * .105)))
+                : Math.Max(48, Math.Min(preferredPitch, (int)(height * .48)));
             if (next == pitch) return;
             pitch = next;
             track.Height = Math.Round((pitch - 2) * 2.0 / 3) + 4;
-            ResetStrip();
+            track.Width = photos.Count * pitch;
+            foreach (var cell in cells) SizeTile(cell.Value, cell.Key);
+            if (resizingStrip) ScrollStripTo(stripAnchor * pitch - anchorX);
             PaintStrip();
+        }
+
+        void SizeTile(FilmTile tile, int target)
+        {
+            tile.Width = pitch - 2;
+            tile.Height = track.Height - 4;
+            Canvas.SetLeft(tile, pitch * target + 1);
+            Canvas.SetTop(tile, 3);
         }
 
         void ScrollStripTo(double offset)
@@ -132,9 +193,8 @@ namespace Luce
 
         FilmTile CreateTile(int target)
         {
-            var tile = new FilmTile(photos[target], pitch - 2, track.Height - 4);
-            Canvas.SetLeft(tile, pitch * target + 1);
-            Canvas.SetTop(tile, 3);
+            var tile = new FilmTile(photos[target]);
+            SizeTile(tile, target);
             tile.MouseLeftButtonDown += delegate (object sender, MouseButtonEventArgs e)
             {
                 Stop();

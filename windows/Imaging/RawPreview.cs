@@ -6,7 +6,7 @@ using System.Collections.Generic;
 namespace Luce
 {
     // Read camera metadata and JPEG byte ranges without scanning sensor data.
-    sealed class RawPreview
+    sealed partial class RawPreview
     {
         readonly Stream input;
         bool little;
@@ -15,6 +15,12 @@ namespace Luce
         public int Width, Height;
         public int Orientation, Color;
         public string Camera, Date, Lens;
+        double focalLength, aperture, seconds;
+        int iso;
+        public string Exposure { get { return PhotoData.FormatExposure(focalLength, aperture, seconds, iso); } }
+        public bool FullExposure { get { return focalLength > 0 && aperture > 0 && seconds > 0 && iso > 0; } }
+        public bool HasPreview { get { return Math.Max(Width, Height) >= 512; } }
+
         RawPreview(Stream stream)
         {
             input = stream;
@@ -46,6 +52,14 @@ namespace Luce
         long Number(byte[] b, int p)
         {
             return little ? Word(b, p) + Word(b, p + 2) * 65536L : Word(b, p) * 65536L + Word(b, p + 2);
+        }
+
+        double Rational(long offset)
+        {
+            if (offset > input.Length - 8) return 0;
+            var bytes = Read(offset, 8);
+            long divisor = Number(bytes, 4);
+            return divisor == 0 ? 0 : (double)Number(bytes, 0) / divisor;
         }
 
         long Header(long start)
@@ -109,6 +123,10 @@ namespace Luce
                             case 34665:
                                 pending.Enqueue(origin + value);
                                 break;
+                            case 33434: if (type == 5) seconds = Rational(origin + value); break;
+                            case 33437: if (type == 5) aperture = Rational(origin + value); break;
+                            case 37386: if (type == 5) focalLength = Rational(origin + value); break;
+                            case 34855: if (type == 3) iso = (int)value; break;
                             case 40961:
                                 if (value == 1 || value == 2)
                                     Color = (int)value;
@@ -116,15 +134,21 @@ namespace Luce
                         }
                     }
 
-                    if (tag == 1 && type == 2 && n == 4 && Encoding.ASCII.GetString(table, p + 8, 3) == "R03")
-                        Color = 2;
                     if (tag == 330 && n > 1 && n <= 32 && (type == 4 || type == 13))
                     {
                         var sub = Read(origin + value, (int)n * 4);
                         for (int i = 0; i < sub.Length; i += 4)
                             pending.Enqueue(origin + Number(sub, i));
                     }
+                    if (corrections != null)
+                    {
+                        if (fuji && tag == 0xf000 && type == 13 && n == 1) pending.Enqueue(origin + value);
+                        CorrectionTag(tag, type, n, origin + value);
+                        continue;
+                    }
 
+                    if (tag == 1 && type == 2 && n == 4 && Encoding.ASCII.GetString(table, p + 8, 3) == "R03")
+                        Color = 2;
                     if (tag == 37500 && n > 18)
                         maker = origin + value;
                     if ((tag == 272 || tag == 36867 || tag == 42036) && type == 2 && n > 4 && n <= 256)
@@ -140,6 +164,7 @@ namespace Luce
                 }
 
                 pending.Enqueue(origin + Number(table, count * 12));
+                if (corrections != null) continue;
                 if (jpeg == 0 && (compression == 6 || compression == 7))
                 {
                     jpeg = strip;
@@ -266,6 +291,13 @@ namespace Luce
 
         public static RawPreview Find(string path, Stream stream)
         {
+            var raw = Parse(path, stream);
+            return raw.HasPreview ? raw : null;
+        }
+
+        // A RAW can have valid shooting metadata without an embedded preview.
+        internal static RawPreview Parse(string path, Stream stream)
+        {
             var result = new RawPreview(stream);
             try
             {
@@ -286,7 +318,7 @@ namespace Luce
             {
             }
 
-            return Math.Max(result.Width, result.Height) >= 512 ? result : null;
+            return result;
         }
     }
 }

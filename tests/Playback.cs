@@ -9,14 +9,14 @@ using System.Windows.Media;
 
 namespace Luce
 {
-    // Read-only stress run with a local JPEG fixture. No ratings, uploads or file changes.
+    // Read-only stress run with a local JPEG or RAW fixture. No ratings, uploads or file changes.
     static class Test
     {
         [STAThread]
         public static int Main(string[] args)
         {
             if (args.Length != 1) return 2;
-            bool large = File.Exists(args[0]) && Rating.IsJpeg(args[0]);
+            bool large = File.Exists(args[0]) && (Rating.IsJpeg(args[0]) || Photo.IsRaw(args[0]));
             if (!large && !Directory.Exists(args[0])) return 2;
             var app = new Application();
             var window = new Viewer(Path.GetFullPath(@".build\playback-prefs")) { Left = -20000, Top = -20000, Width = 1280, Height = 800,
@@ -38,25 +38,35 @@ namespace Luce
         public async Task Playback(string path, bool large)
         {
             // Single-file mode stresses full-size decoding, not SD-card throughput.
-            var files = large ? Enumerable.Repeat(Path.GetFullPath(path), 21).ToArray() :
+            bool raw = large && Photo.IsRaw(path);
+            var files = large ? Enumerable.Repeat(Path.GetFullPath(path), raw ? 10 : 21).ToArray() :
                 Directory.GetFiles(Path.GetFullPath(path)).Where(Rating.IsJpeg).OrderBy(f => f).ToArray();
             if (!large && files.Length < 60) throw new InvalidOperationException("Use at least 60 JPEGs.");
-            cache.Policy = large ? new PreloadPolicy(4, 4, false, 2, 2) : new PreloadPolicy();
+            bool jpeg = large && !raw;
+            cache.Policy = jpeg ? new PreloadPolicy(4, 4, false, 2, 2) : new PreloadPolicy();
             showGraph = true;
             Console.WriteLine("Display ICC active: {0}, source setting: {1}", cache.Colors.Monitor != null, cache.Colors.Source);
             var samples = new List<double>();
             var released = new List<WeakReference>();
             int ready = 0;
-            int warm = large ? 1 : 26;
+            // Report RAW startup separately from input latency on fully developed frames.
+            int warm = raw ? files.Length : jpeg ? 1 : 26;
             long peak = 0;
-            for (int pass = 0; pass < (large ? 2 : 5); pass++)
+            int passes = raw ? 1 : jpeg ? 2 : 5;
+            for (int pass = 0; pass < passes; pass++)
             {
+                var startup = Stopwatch.StartNew();
                 Reset(files.Select(file => new Photo(file)).ToList(), 0, false);
-                for (int n = 0; n < 2400 && (cache.Ready < warm || Current.Original == null) && !Current.Broken; n++) await Task.Delay(25);
-                if (!large && cache.MemoryLimited) throw new InvalidOperationException("Insufficient memory for fixture window");
+                while (!Current.Broken && !FrameReady && startup.ElapsedMilliseconds < 60000) await Task.Delay(10);
+                long first = startup.ElapsedMilliseconds;
+                while (cache.Ready < warm && !Current.Broken && startup.ElapsedMilliseconds < 60000) await Task.Delay(25);
+                if (!jpeg && cache.RenderLimited) throw new InvalidOperationException("Insufficient memory for fixture window");
                 if (cache.Ready < warm) throw new TimeoutException("Initial preload");
                 if (Current.Original == null || Current.Broken) throw new InvalidOperationException("First frame missing");
-                Console.WriteLine("First frame {0} x {1}", Current.Original.PixelWidth, Current.Original.PixelHeight);
+                if (raw && photos.Any(p => p.Data == null || !p.Data.Sensor))
+                    throw new InvalidOperationException("RAW fixture used fallback pixels");
+                Console.WriteLine("{0} x {1}, first frame {2} ms, {3} ready in {4} ms",
+                    Current.Original.PixelWidth, Current.Original.PixelHeight, first, warm, startup.ElapsedMilliseconds);
                 int shown = 0;
                 bool wrongFrame = false;
                 var clock = Stopwatch.StartNew();
@@ -78,12 +88,14 @@ namespace Luce
                     {
                         int delay = (int)(300L * n - clock.ElapsedMilliseconds);
                         if (delay > 0) await Task.Delay(delay);
+                        if (Navigating || !FrameReady || index != n - 1)
+                            throw new InvalidOperationException("Previous frame still busy at 300 ms, input would be discarded at " + n);
                         if (photos[n].Original != null) ready++;
                         requested[n] = clock.Elapsed.TotalMilliseconds;
                         Move(1);
-                        if (cache.Ready > (large ? 5 : 51)) throw new InvalidOperationException("Cache limit");
+                        if (cache.Ready > (jpeg ? 5 : 51)) throw new InvalidOperationException("Cache limit");
                     }
-                    for (int n = 0; shown < photos.Count - 1 && n < 6000; n++) await Task.Delay(50);
+                    for (int n = 0; shown < photos.Count - 1 && n < 200; n++) await Task.Delay(50);
                     if (wrongFrame || shown != photos.Count - 1) throw new InvalidOperationException("Sequence or quality");
                 }
                 finally { CompositionTarget.Rendering -= rendered; }

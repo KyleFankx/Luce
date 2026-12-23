@@ -33,7 +33,7 @@ namespace Luce
             RawPreview raw;
             using (var input = File.OpenRead(path)) raw = RawPreview.Find(path, input);
             if (raw == null) throw new InvalidDataException("Missing camera preview");
-            var colors = new ColorPipeline();
+            var colors = new ColorPipeline(lensCorrection: false);
             var preview = Decoder.Load(path, PhotoCache.ThumbnailDecodeEdge, colors, thumbnail: true);
             var detail = Decoder.Load(path, 0, colors, embeddedOnly: true, measure: true);
             if (!preview.Data.Embedded || preview.Thumbnail == null || preview.Data.ColorName != detail.Data.ColorName ||
@@ -51,8 +51,14 @@ namespace Luce
                 sensor.Bins.Sum() != 3 * sensor.Data.W * sensor.Data.H ||
                 !sensor.Data.SourcePixels || !sensor.Bins.SequenceEqual(Histogram.Measure(sensor.Image)))
                 throw new InvalidDataException("RAW decode or histogram mismatch");
-            Console.WriteLine("{0}  {1}  {2}  {3}x{4}", Path.GetFileName(path), preview.Data.Camera,
-                preview.Data.ColorName, sensor.Data.W, sensor.Data.H);
+            var corrected = Decoder.Load(path, 0, measure: true);
+            var profile = RawPreview.ReadCorrections(path, null);
+            if (!corrected.Data.Sensor || sensor.Data.Exposure != corrected.Data.Exposure || corrected.Data.W != sensor.Data.W || corrected.Data.H != sensor.Data.H ||
+                !corrected.Bins.SequenceEqual(Histogram.Measure(corrected.Image)) ||
+                (profile == null ? !sensor.Bins.SequenceEqual(corrected.Bins) : corrected.Data.LensCorrection != profile.Description))
+                throw new InvalidDataException("Embedded RAW correction mismatch");
+            Console.WriteLine("{0}  {1}  {2}  {3}x{4}  {5}  {6}", Path.GetFileName(path), preview.Data.Camera,
+                preview.Data.ColorName, sensor.Data.W, sensor.Data.H, corrected.Data.LensCorrection, corrected.Data.Exposure);
         }
 
         static byte[] Rgb(BitmapSource image)

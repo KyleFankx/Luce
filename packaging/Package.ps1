@@ -42,7 +42,7 @@ try {
     $files = @($exe.FullName, $msi)
     if ($CertificateThumbprint) {
         Set-LuceSignature $msi
-        # Sign the exact version and both final file hashes in one small update manifest.
+        # Only pre-1.8 clients read this signed manifest. Newer clients check the release tag only.
         Add-Type -AssemblyName System.Security
         $manifest = @("v$version", (Get-FileHash $exe.FullName).Hash, (Get-FileHash $msi).Hash) -join [char]10
         $content = [Security.Cryptography.Pkcs.ContentInfo]::new([Text.Encoding]::ASCII.GetBytes($manifest))

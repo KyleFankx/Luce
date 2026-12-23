@@ -11,6 +11,10 @@ try {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     & .\.build\ImagingChecks.exe
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    & .\windows\Build.ps1 -Out .build\UpdateChecks.exe -Harness tests\UpdateChecks.cs
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    & .\.build\UpdateChecks.exe
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     if ($RawSamples) {
         & .\windows\Build.ps1 -Out .build\RawChecks.exe -Harness tests\RawChecks.cs
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

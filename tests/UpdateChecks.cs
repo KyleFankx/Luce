@@ -2,67 +2,56 @@ using System;
 using System.IO;
 using System.Net;
 using System.Net.Http;
-using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace Luce
 {
-    // Run against an actual locally signed release. No network or MSI installation.
-    sealed class Test : HttpMessageHandler
+    static class Test
     {
-        string folder, tag;
-        bool tamperManifest, tamperPackage;
-
-        static int Main(string[] args)
+        sealed class Redirect : HttpMessageHandler
         {
-            var test = new Test { folder = Path.GetFullPath(args[0]), tag = "v" + File.ReadAllText("VERSION").Trim() };
-            test.Run().GetAwaiter().GetResult();
-            return 0;
-        }
+            internal string Location;
+            internal int Requests;
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
-        {
-            string name = Path.GetFileName(request.RequestUri.AbsolutePath);
-            var result = new HttpResponseMessage(HttpStatusCode.OK);
-            if (name == "latest")
-                result.RequestMessage = new HttpRequestMessage(HttpMethod.Get, new Uri(request.RequestUri, "tag/" + tag));
-            else
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
             {
-                byte[] bytes = File.ReadAllBytes(Path.Combine(folder, name));
-                if (name == "Luce-update.p7m" ? tamperManifest : tamperPackage) bytes[bytes.Length - 1] ^= 1;
-                result.Content = new ByteArrayContent(bytes);
+                if (++Requests != 1 || request.Method != HttpMethod.Head ||
+                    request.RequestUri.AbsoluteUri != "https://github.com/KyleFankx/Luce-Releases/releases/latest")
+                    throw new InvalidOperationException("Unexpected download or redirect");
+                var response = new HttpResponseMessage(HttpStatusCode.Found);
+                if (Location != null) response.Headers.Location = new Uri(Location, UriKind.RelativeOrAbsolute);
+                return Task.FromResult(response);
             }
-            return Task.FromResult(result);
         }
 
-        async Task Run()
+        static void Check(string url, string expected = null, bool invalid = false)
         {
-            using (var client = new HttpClient(this))
+            var handler = new Redirect { Location = url };
+            using (var client = new HttpClient(handler))
             {
-                foreach (bool installed in new[] { false, true })
-                {
-                    Func<Task<Update>> fetch = () => Release.Fetch(client, new Version(1, 5, 1), installed, CancellationToken.None);
-                    var next = await fetch();
-                    if (next == null || next.Tag != tag) throw new Exception("Valid update rejected");
-                    tamperPackage = true;
-                    try { await fetch(); throw new Exception("Modified package accepted"); }
-                    catch (InvalidDataException) { }
-                    tamperPackage = false;
-                    tamperManifest = true;
-                    try { await fetch(); throw new Exception("Modified signature accepted"); }
-                    catch (CryptographicException) { }
-                    tamperManifest = false;
-                }
-                tag = "v99.0.0";
                 try
                 {
-                    await Release.Fetch(client, new Version(1, 5, 1), false, CancellationToken.None);
-                    throw new Exception("An old signed manifest was accepted for a new tag");
+                    var actual = Release.Fetch(client, new Version(1, 8, 0, 0), CancellationToken.None).GetAwaiter().GetResult();
+                    if (invalid || actual != expected || handler.Requests != 1) throw new Exception("Bad redirect: " + url);
                 }
-                catch (InvalidDataException) { }
+                catch (InvalidDataException) { if (!invalid) throw; }
             }
-            Console.WriteLine("Signed EXE and MSI accepted. Bad signatures, changed payloads and relabeled releases rejected.");
+        }
+
+        static void Main(string[] args)
+        {
+            Check(Release.Tags + "v1.8.1", "v1.8.1");
+            Check("/KyleFankx/Luce-Releases/releases/tag/v2.0.0", "v2.0.0");
+            Check(Release.Tags + "v1.8.0");
+            Check(Release.Tags + "v1.7.4");
+            Check(null, invalid: true);
+            Check("https://example.org/v9.0.0", invalid: true);
+            foreach (var tag in new[] { "v2.0", "v1.08.1", "v2.0.0-beta", "v2.0.0?next=exe", "2.0.0", "v2.0.0/Luce.exe" })
+                Check(Release.Tags + tag, invalid: true);
+            Console.WriteLine("Update checks passed. Only one HEAD request per check.");
+            if (args.Length == 1 && args[0] == "--live")
+                Console.WriteLine(Release.Check(CancellationToken.None).GetAwaiter().GetResult() ?? "No newer release.");
         }
     }
 }

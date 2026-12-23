@@ -48,5 +48,5 @@ $resources = @(
     '/resource:windows\Assets\icons.xml,icons'
     '/resource:windows\Notices\Lucide-LICENSE.txt,license'
 )
-& "$framework\csc.exe" /nologo /warnaserror+ /optimize+ /platform:x64 /codepage:65001 /define:TRACE "/out:$Out" @flags @resources @references @sources
+& "$framework\csc.exe" /nologo /warnaserror+ /optimize+ /unsafe+ /platform:x64 /codepage:65001 /define:TRACE "/out:$Out" @flags @resources @references @sources
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

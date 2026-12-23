@@ -33,6 +33,7 @@ namespace Luce
         long lastBytes;
         bool showGraph = true;
         int sourceSpace;
+        bool lensCorrection = true;
         TextBlock displayStatus, cacheStatus;
         void ReadPreferences()
         {
@@ -57,7 +58,12 @@ namespace Luce
                             saved && int.TryParse(values[7], out left) ? left : ahead,
                             saved && int.TryParse(values[8], out right) ? right : behind);
                     }
+                    lensCorrection = values.Length <= 11 || values[11] != "0";
                     autoUpdate = values.Length >= 7 && values[6] == "1";
+                    if (values.Length > 9 && int.TryParse(values[9], out code) && code >= 0 && code <= OriginalMemory.MaxGiB)
+                        cache.MemoryGiB = code;
+                    if (values.Length > 10 && int.TryParse(values[10], out code) && (code == 0 || code >= 48 && code <= MaxPitch))
+                        preferredPitch = code;
                 }
             }
             catch (IOException)
@@ -76,7 +82,8 @@ namespace Luce
                 File.WriteAllLines(Path.Combine(directory, "display.txt"), new[] {
                     sourceSpace.ToString(), showGraph ? "1" : "0", channel.ToString(),
                     cache.Policy.BeforeCount.ToString(), cache.Policy.AfterCount.ToString(), cache.Policy.Automatic ? "1" : "0",
-                    autoUpdate ? "1" : "0", cache.Policy.RenderBefore.ToString(), cache.Policy.RenderAfter.ToString() });
+                    autoUpdate ? "1" : "0", cache.Policy.RenderBefore.ToString(), cache.Policy.RenderAfter.ToString(),
+                    cache.MemoryGiB.ToString(), preferredPitch.ToString(), lensCorrection ? "1" : "0" });
                 return true;
             }
             catch (Exception)
@@ -121,6 +128,7 @@ namespace Luce
             Closed += delegate
             {
                 exiting = true;
+                CancelUpdate();
                 CancelOpen();
                 CancelNavigation();
                 sampling.Stop();
@@ -155,11 +163,12 @@ namespace Luce
 
         void CheckDisplay()
         {
-            var next = ColorPipeline.ForWindow(new WindowInteropHelper(this).Handle, sourceSpace);
+            var next = ColorPipeline.ForWindow(new WindowInteropHelper(this).Handle, sourceSpace, lensCorrection);
             var old = cache.Colors;
-            if (next.Source == old.Source && next.Monitor == old.Monitor && next.Modified == old.Modified) return;
-            CancelScan();
-            hdrPhotos.Clear();
+            bool lensOnly = next.SameDisplay(old);
+            if (lensOnly && next.LensCorrection == old.LensCorrection) return;
+            if (!lensOnly || (scanning != null && Photo.IsRaw(scanning.FileName))) CancelScan();
+            if (!lensOnly) hdrPhotos.Clear();
             cache.ChangeColors(next);
             if (displayStatus != null)
                 displayStatus.Text = next.DisplayName;

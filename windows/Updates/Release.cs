@@ -1,21 +1,21 @@
 using System;
 using System.IO;
+using System.Net;
 using System.Net.Http;
-using System.Security.Cryptography;
-using System.Security.Cryptography.Pkcs;
-using System.Text;
+using System.Reflection;
+using System.Security.Authentication;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace Luce
 {
-    // The latest stable release redirects to its tag. No API token or release page parsing.
+    // Resolve only the stable tag. Never follow the redirect or request an asset.
     static class Release
     {
-        const string Releases = "https://github.com/KyleFankx/Luce-Releases/releases/";
-        const string Signer = "818952D38C8AE505903DC24943564D11A72E03ABDB8D0079E758A0E5926427CC";
+        internal const string Tags = "https://github.com/KyleFankx/Luce-Releases/releases/tag/";
+        const string Latest = "https://github.com/KyleFankx/Luce-Releases/releases/latest";
 
-        public static string NewerTag(string tag, Version current)
+        internal static string NewerTag(string tag, Version current)
         {
             Version version;
             if (string.IsNullOrEmpty(tag) || !Version.TryParse(tag.Substring(1), out version) ||
@@ -24,58 +24,30 @@ namespace Luce
             return version > current ? tag : null;
         }
 
-        public static string Hash(byte[] bytes)
+        public static async Task<string> Check(CancellationToken token)
         {
-            using (var input = new MemoryStream(bytes, false)) return Hash(input);
-        }
-
-        public static string Hash(Stream input)
-        {
-            using (var sha = SHA256.Create())
-                return BitConverter.ToString(sha.ComputeHash(input)).Replace("-", "");
-        }
-
-        public static string Verify(byte[] manifest, string tag, bool installed)
-        {
-            var cms = new SignedCms();
-            cms.Decode(manifest);
-            if (cms.SignerInfos.Count != 1 || cms.SignerInfos[0].Certificate == null ||
-                Hash(cms.SignerInfos[0].Certificate.RawData) != Signer ||
-                cms.SignerInfos[0].DigestAlgorithm.Value != "2.16.840.1.101.3.4.2.1")
-                throw new CryptographicException();
-            cms.CheckSignature(true); // Trust only the pinned key, without changing Windows trust.
-            var lines = Encoding.ASCII.GetString(cms.ContentInfo.Content).Split('\n');
-            if (lines.Length != 3 || lines[0] != tag) throw new InvalidDataException();
-            return lines[installed ? 2 : 1];
-        }
-
-        public static async Task<Update> Fetch(HttpClient client, Version current, bool installed, CancellationToken token)
-        {
-            string tag;
-            using (var latest = await client.GetAsync(Releases + "latest", HttpCompletionOption.ResponseHeadersRead, token))
+            using (var client = new HttpClient(new HttpClientHandler
             {
-                latest.EnsureSuccessStatusCode();
-                const string prefix = Releases + "tag/";
-                string url = latest.RequestMessage.RequestUri.AbsoluteUri;
-                if (!url.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException();
-                tag = NewerTag(url.Substring(prefix.Length), current);
+                UseCookies = false, AllowAutoRedirect = false, SslProtocols = SslProtocols.Tls12
+            }))
+            {
+                client.Timeout = TimeSpan.FromSeconds(12);
+                var version = Assembly.GetExecutingAssembly().GetName().Version;
+                client.DefaultRequestHeaders.UserAgent.ParseAdd("Luce/" + version.ToString(3));
+                return await Fetch(client, version, token).ConfigureAwait(false);
             }
-            if (tag == null) return null;
-            string folder = Releases + "download/" + tag + "/";
-            string hash = Verify(await Read(client, folder + "Luce-update.p7m", token), tag, installed);
-            string name = installed ? "Luce-" + tag.Substring(1) + "-x64.msi" : "Luce.exe";
-            byte[] package = await Read(client, folder + name, token);
-            token.ThrowIfCancellationRequested();
-            if (package.Length == 0 || Hash(package) != hash) throw new InvalidDataException();
-            return new Update(tag, installed, package);
         }
 
-        static async Task<byte[]> Read(HttpClient client, string url, CancellationToken token)
+        internal static async Task<string> Fetch(HttpClient client, Version current, CancellationToken token)
         {
-            using (var response = await client.GetAsync(url, token))
+            using (var request = new HttpRequestMessage(HttpMethod.Head, Latest))
+            using (var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false))
             {
-                response.EnsureSuccessStatusCode();
-                return await response.Content.ReadAsByteArrayAsync();
+                var location = response.Headers.Location;
+                if (response.StatusCode != HttpStatusCode.Found || location == null) throw new InvalidDataException();
+                string url = new Uri(request.RequestUri, location).AbsoluteUri;
+                if (!url.StartsWith(Tags, StringComparison.Ordinal)) throw new InvalidDataException();
+                return NewerTag(url.Substring(Tags.Length), current);
             }
         }
     }

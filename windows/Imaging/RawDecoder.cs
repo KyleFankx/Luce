@@ -1,15 +1,26 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
 namespace Luce
 {
-    // LibRaw 202611 x64 C API. Only one sensor buffer may be resident during development.
+    // Each worker owns one LibRaw context from init through close.
     static class RawDecoder
     {
+        internal const int MaxParallel = 2;
+        static readonly SemaphoreSlim slots = new SemaphoreSlim(MaxParallel);
+
+        // vcomp140 is already loaded as a dependency of the verified LibRaw module.
+        [DllImport("vcomp140.dll", CallingConvention = CallingConvention.Cdecl)]
+        static extern void omp_set_num_threads(int count);
+        [DllImport("vcomp140.dll", CallingConvention = CallingConvention.Cdecl)]
+        static extern int omp_get_max_threads();
+
         delegate IntPtr Init(uint flags);
+        delegate IntPtr ImageInfo(IntPtr state);
         delegate int Open(IntPtr state, [MarshalAs(UnmanagedType.LPWStr)] string path);
         delegate int OpenBuffer(IntPtr state, IntPtr data, UIntPtr length);
         delegate int Step(IntPtr state);
@@ -35,12 +46,15 @@ namespace Luce
             }
         }
 
+        // Load the verified codec and its runtime before resolving the OpenMP imports.
+        static RawDecoder() { }
         static readonly NativeCodec codec = LoadCodec();
         static readonly Init init = codec.Export<Init>("libraw_init");
         static readonly Open open = codec.Export<Open>("libraw_open_wfile");
         static readonly OpenBuffer openBuffer = codec.Export<OpenBuffer>("libraw_open_buffer");
         static readonly Step unpack = codec.Export<Step>("libraw_unpack"), process = codec.Export<Step>("libraw_dcraw_process");
         static readonly Step width = codec.Export<Step>("libraw_get_raw_width"), height = codec.Export<Step>("libraw_get_raw_height");
+        static readonly ImageInfo imageInfo = codec.Export<ImageInfo>("libraw_get_imgother");
         static readonly Multiplier white = codec.Export<Multiplier>("libraw_get_cam_mul");
         static readonly Parameter balance = codec.Export<Parameter>("libraw_set_user_mul"), gamma = codec.Export<Parameter>("libraw_set_gamma");
         static readonly Set color = codec.Export<Set>("libraw_set_output_color"), bits = codec.Export<Set>("libraw_set_output_bps");
@@ -52,7 +66,9 @@ namespace Luce
             if (error != 0) throw new InvalidDataException("LibRaw 无法解码该文件 (" + error + ")。");
         }
 
-        static BitmapSource Develop(string path, byte[] buffer)
+        internal static int Threads { get { return Math.Max(1, Math.Min(6, Environment.ProcessorCount / 4)); } }
+
+        static BitmapSource Develop(string path, byte[] buffer, PhotoData data, bool correct)
         {
             var state = init(0);
             if (state == IntPtr.Zero) throw new OutOfMemoryException();
@@ -68,6 +84,15 @@ namespace Luce
                 }
                 if ((long)width(state) * height(state) > 150000000) throw new InvalidDataException("RAW 尺寸过大。");
                 Check(unpack(state));
+                // The embedded JPEG can omit exposure tags. libraw_imgother_t starts
+                // with four floats in the pinned ABI: ISO, shutter, aperture, focal length.
+                IntPtr info = imageInfo(state);
+                if (info != IntPtr.Zero)
+                {
+                    var values = new float[4];
+                    Marshal.Copy(info, values, 0, values.Length);
+                    data.Exposure = PhotoData.FormatExposure(values[3], values[2], values[1], (int)Math.Round(values[0]));
+                }
                 // The RAW white balance multipliers apply to sensor channels, before the camera matrix.
                 if (white(state, 0) > 0 && white(state, 1) > 0 && white(state, 2) > 0)
                     for (int i = 0; i < 4; i++)
@@ -81,32 +106,67 @@ namespace Luce
                 image = make(state, out error);
                 Check(error);
                 if (image == IntPtr.Zero) throw new InvalidDataException();
+                // make() owns a separate RGB buffer. Drop sensor memory before copying it to WPF.
+                close(state);
+                state = IntPtr.Zero;
                 // libraw_processed_image_t: bitmap, height, width, channels, bits, byte count, RGB.
                 int w = (ushort)Marshal.ReadInt16(image, 6), h = (ushort)Marshal.ReadInt16(image, 4);
                 int bytes = Marshal.ReadInt32(image, 12);
                 if (Marshal.ReadInt32(image) != 2 || Marshal.ReadInt16(image, 8) != 3 || Marshal.ReadInt16(image, 10) != 8
                     || w == 0 || h == 0 || bytes != (long)w * h * 3) throw new InvalidDataException("RAW 像素格式异常。");
-                return BitmapSource.Create(w, h, 96, 96, PixelFormats.Rgb24, null, IntPtr.Add(image, 16), bytes, w * 3);
+                var rgb = IntPtr.Add(image, 16);
+                if (correct && w > 1 && h > 1)
+                {
+                    // An unavailable profile must never turn a valid sensor render into a JPEG fallback.
+                    try
+                    {
+                        var profile = RawPreview.ReadCorrections(path, buffer);
+                        data.LensCorrection = profile == null ? "无可用的内嵌校正数据" : profile.Description;
+                        if (profile != null) return LensRenderer.Render(rgb, w, h, profile);
+                    }
+                    catch (Exception failure)
+                    {
+                        if (failure.GetBaseException() is OutOfMemoryException) throw;
+                        data.LensCorrection = "校正失败，显示未校正画面";
+                        System.Diagnostics.Trace.TraceWarning("Lens correction: " + failure.GetBaseException().Message);
+                    }
+                }
+                return BitmapSource.Create(w, h, 96, 96, PixelFormats.Rgb24, null, rgb, bytes, w * 3);
             }
             finally
             {
                 if (image != IntPtr.Zero) free(image);
-                close(state);
+                if (state != IntPtr.Zero) close(state);
                 if (pinned.IsAllocated) pinned.Free();
             }
         }
 
         public static Loaded Load(string path, int edge, ColorPipeline colors, bool thumbnail, bool measure, RawPreview raw, byte[] buffer = null)
         {
+            var data = new PhotoData { Sensor = true, Orientation = 1, ExifColor = 1 };
             BitmapSource pixels;
-            lock (codec) pixels = Develop(path, buffer);
-            var data = new PhotoData
+            slots.Wait();
+            try
             {
-                Sensor = true, Orientation = 1, ExifColor = 1, Width = pixels.PixelWidth, Height = pixels.PixelHeight,
-                Bytes = buffer == null ? new FileInfo(path).Length : buffer.Length
-            };
+                // Do not let two developments each occupy every logical processor.
+                int previous = omp_get_max_threads();
+                omp_set_num_threads(Math.Min(previous, Threads));
+                try { pixels = Develop(path, buffer, data, colors.LensCorrection); }
+                finally { omp_set_num_threads(previous); }
+            }
+            finally { slots.Release(); }
+            if (!pixels.IsFrozen) pixels.Freeze();
+            data.Width = pixels.PixelWidth;
+            data.Height = pixels.PixelHeight;
+            data.Bytes = buffer == null ? new FileInfo(path).Length : buffer.Length;
             if (path != null) data.SetScore(Rating.ReadSidecar(path, 0));
-            if (raw != null) { data.Camera = raw.Camera; data.Date = raw.Date; data.Lens = raw.Lens; }
+            if (raw != null)
+            {
+                data.Camera = raw.Camera;
+                data.Date = raw.Date;
+                data.Lens = raw.Lens;
+                if (raw.FullExposure || string.IsNullOrEmpty(data.Exposure)) data.Exposure = raw.Exposure;
+            }
             var bins = measure ? Histogram.Measure(pixels) : null;
             if (edge > 0 && Math.Max(data.W, data.H) > edge)
             {

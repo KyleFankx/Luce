@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace Luce
@@ -27,16 +28,33 @@ namespace Luce
         Photo focus;
         int index, direction, thumbWorkers;
         Photo reading, cameraReading, cameraTile;
-        public bool MemoryLimited { get; private set; }
+        public int MemoryGiB;
+        public long Capacity { get; private set; }
+        public long Used { get { return OriginalMemory.Resident(originals, files.Values); } }
+        public int RenderTarget { get; private set; }
+        public int LoadTarget { get; private set; }
+        public bool RenderLimited { get { return renderQueue.Count < RenderTarget; } }
+        public bool ReadLimited { get { return renderQueue.Count + readQueue.Count < LoadTarget; } }
+        public string LimitReason
+        {
+            get
+            {
+                if (!atCap) return "为系统和解码预留内存";
+                return MemoryGiB == 0 ? "已达自动缓存上限" : "已达缓存上限";
+            }
+        }
+        bool parallelRaw, atCap;
         public int Ready { get { return originals.Count; } }
         public int LoadedCount { get { return Ready + files.Keys.Count(p => p.Original == null); } }
         public int EmbeddedCount { get { return originals.Count(p => p.EmbeddedFallback); } }
+        public int FailedCount { get { return renderQueue.Count(p => p.Broken) + readQueue.Count(p => p.Broken); } }
         bool pumping, reschedule;
         public bool ShowHistogram { get; set; }
         public bool LimitedRendering { get; set; }
         public bool FramePressure { get; set; }
+        public bool Background { get; set; }
 
-        bool SplitWindow { get { return Before > Policy.RenderBefore || After > Policy.RenderAfter; } }
+        bool SplitWindow { get { return readQueue.Count > 0; } }
         public int Before { get { return Policy.Before; } }
         public int After { get { return Policy.After; } }
         public ColorPipeline Colors { get; private set; }
@@ -49,8 +67,28 @@ namespace Luce
 
         public void ChangeColors(ColorPipeline colors)
         {
+            bool sameDisplay = colors.SameDisplay(Colors);
             Colors = colors;
-            ClearImages();
+            if (!sameDisplay) { ClearImages(); return; }
+
+            // The lens switch changes sensor renders only. Retain encoded files and JPEGs.
+            foreach (var photo in originals.Where(p => Photo.IsRaw(p.FileName)).ToArray())
+            {
+                // Keep an explicitly selected in-camera preview while rebuilding its RAW alternate.
+                if (photo.EmbeddedFallback)
+                {
+                    photo.Inspection = null;
+                    continue;
+                }
+                photo.ReleaseOriginal();
+                originals.Remove(photo);
+            }
+            foreach (var photo in thumbnails.Where(p => p.OriginalThumb && Photo.IsRaw(p.FileName) && !p.EmbeddedFallback).ToArray())
+            {
+                photo.Thumb = null;
+                photo.OriginalThumb = false;
+                thumbnails.Remove(photo);
+            }
         }
 
         void ClearImages()
@@ -64,7 +102,8 @@ namespace Luce
             streamOnly.Clear();
             readQueue.Clear();
             thumbnails.Clear();
-            MemoryLimited = false;
+            LoadTarget = RenderTarget = 0;
+            Capacity = 0;
         }
 
         public void Clear()
@@ -85,16 +124,18 @@ namespace Luce
         }
 
         public void Plan(List<Photo> photos, int selected, int travel, int start, int stop,
-            Photo[] onScreen)
+            Photo[] onScreen, int pendingIndex = -1)
         {
             if (photos != collection) Clear();
-            var current = selected < 0 ? null : photos[selected];
+            // Prioritize the requested frame without moving the window until it is shown.
+            int target = pendingIndex < 0 ? selected : pendingIndex;
+            var current = target < 0 ? null : photos[target];
             // Only the temporary Ctrl+R alternate is tied to a visible pane.
             if (focus != null && current != focus && !onScreen.Contains(focus)) focus.Inspection = null;
             foreach (var photo in pinned)
                 if (photo != current && !onScreen.Contains(photo)) photo.Inspection = null;
-            if (focus != null && current != null && focus != current)
-                Policy.Navigate(Math.Abs(index - selected) == 1, current.Original != null || files.ContainsKey(current));
+            if (focus != null && current != null && focus != current && target != index)
+                Policy.Navigate(Math.Abs(index - target) == 1, current.Original != null || files.ContainsKey(current));
 
             collection = photos;
             index = selected;
@@ -112,7 +153,7 @@ namespace Luce
             int i = index + offset;
             if (offset < -Before || offset > After || i < 0 || i >= collection.Count) return;
             var photo = collection[i];
-            if (pinned.Contains(photo)) return;
+            if (photo == focus || pinned.Contains(photo)) return;
             if (offset >= -Policy.RenderBefore && offset <= Policy.RenderAfter) renderQueue.Add(photo);
             else readQueue.Add(photo);
         }
@@ -132,8 +173,11 @@ namespace Luce
             }
             // Full bitmaps have priority over the outer window of encoded files.
             // A memory shortage never reduces the resolution of a displayed frame.
-            long budget = OriginalMemory.Budget(originals, files.Values, Math.Max(WorkerLimit, ActiveDecoders));
-            MemoryLimited = OriginalMemory.Trim(renderQueue, required, readQueue, ref budget);
+            RenderTarget = renderQueue.Count;
+            LoadTarget = RenderTarget + readQueue.Count;
+            Capacity = OriginalMemory.Budget(Used, MemoryGiB, workers, ActiveDecoders > 0, out parallelRaw, out atCap);
+            long budget = Capacity;
+            OriginalMemory.Trim(renderQueue, required, readQueue, ref budget);
             foreach (var photo in files.Keys.Where(p => !readQueue.Contains(p) && !renderQueue.Contains(p)).ToArray())
                 files.Remove(photo);
             streamOnly.RemoveWhere(p => !readQueue.Contains(p) && !renderQueue.Contains(p));
@@ -185,12 +229,12 @@ namespace Luce
 
         public void CheckMemory()
         {
-            if (focus == null || running.Count > 0) return;
+            if (focus == null) return;
             Rebuild();
             Pump();
         }
 
-        int WorkerLimit { get { return FramePressure ? 1 : LimitedRendering ? 2 : workers; } }
+        int WorkerLimit { get { return FramePressure || Background ? 1 : LimitedRendering ? 2 : workers; } }
         int ActiveDecoders { get { return running.Count - (reading == null ? 0 : 1) - (cameraReading == null ? 0 : 1); } }
 
         // Called on the dispatcher. Workers capture the array, never the mutable dictionary.
@@ -216,9 +260,11 @@ namespace Luce
         {
             int limit = WorkerLimit;
             int active = ActiveDecoders;
-            bool rawBusy = running.Any(p => p != reading && p != cameraReading && Photo.IsRaw(p.Name));
-            bool rawBuffered = false, nearRead = false;
-            int queuedImages = 0;
+            int rawActive = running.Count(p => p != reading && p != cameraReading && Photo.IsRaw(p.Name));
+            int rawLimit = parallelRaw && limit > 1 && Environment.ProcessorCount >= 8 ? RawDecoder.MaxParallel : 1;
+            if (limit == 2 && renderQueue.Any(p => !p.LoadFinished && !Photo.IsRaw(p.Name))) rawLimit = 1;
+            bool nearRead = false;
+            int queuedRaw = 0, queuedImages = 0;
             for (int i = 0; i < renderQueue.Count; i++)
             {
                 var photo = renderQueue[i];
@@ -227,20 +273,20 @@ namespace Luce
                 if (NeedsRead(photo))
                 {
                     nearRead = true;
-                    // One RAW may wait behind LibRaw. Keep searching for JPEG work.
+                    // Stage one file per RAW worker. A RAW backlog must not starve nearby JPEGs.
                     if (ReaderFree(photo) &&
-                        (photo == focus || (raw ? !rawBuffered : queuedImages < limit)))
+                        (photo == focus || (raw ? queuedRaw < rawLimit : queuedImages < limit)))
                         ReadAhead(photo);
                     continue;
                 }
-                if ((raw && rawBusy) || (active >= limit && (photo != focus || active > limit)))
+                if ((raw && rawActive >= rawLimit) || (active >= limit && (photo != focus || active > limit)))
                 {
-                    if (raw) rawBuffered = true;
+                    if (raw) queuedRaw++;
                     else queuedImages++;
                     continue;
                 }
                 Decode(photo, false);
-                if (raw) rawBusy = true;
+                if (raw) rawActive++;
                 active++;
             }
             if (!FramePressure && !nearRead)
@@ -252,7 +298,7 @@ namespace Luce
             // A distant filmstrip scroll can request thumbnails outside the original window.
             if (thumbWorkers == 0 && active < limit && !FramePressure)
             {
-                var tile = visible.FirstOrDefault(MissingThumb);
+                var tile = visible.FirstOrDefault(p => MissingThumb(p) && (!Photo.IsRaw(p.Name) || rawActive < rawLimit));
                 if (tile != null) Decode(tile, true);
             }
         }
@@ -303,19 +349,27 @@ namespace Luce
             bool measure = ShowHistogram && !tileOnly;
             running.Add(photo);
             if (tileOnly) thumbWorkers++;
+            bool background = photo != focus || Background;
             var watch = new Stopwatch();
             Loaded loaded = null;
             try
             {
                 loaded = await Task.Run(() =>
                 {
-                    watch.Start();
-                    // The same colour-managed source feeds every filmstrip tile, even far
-                    // from the current image. Never substitute an unverified EXIF thumbnail.
-                    var image = Decoder.Load(photo.FileName, tileOnly ? ThumbnailDecodeEdge : 0,
-                        colors, thumbnail: thumbnail, measure: measure, bytes: encoded ?? photo.CameraBytes(), camera: photo.IsCamera);
-                    watch.Stop();
-                    return image;
+                    var thread = Thread.CurrentThread;
+                    var priority = thread.Priority;
+                    try
+                    {
+                        if (background) thread.Priority = ThreadPriority.BelowNormal;
+                        watch.Start();
+                        return Decoder.Load(photo.FileName, tileOnly ? ThumbnailDecodeEdge : 0,
+                            colors, thumbnail: thumbnail, measure: measure, bytes: encoded ?? photo.CameraBytes(), camera: photo.IsCamera);
+                    }
+                    finally
+                    {
+                        watch.Stop();
+                        if (background) thread.Priority = priority;
+                    }
                 });
             }
             catch (Exception error)
@@ -330,7 +384,8 @@ namespace Luce
             }
 
             // A stale failure must not mark a new collection or colour profile as broken.
-            if (colors == Colors && focus != null && (renderQueue.Contains(photo) || (tileOnly && visible.Contains(photo))))
+            bool valid = colors == Colors || (!Photo.IsRaw(photo.FileName) && colors.SameDisplay(Colors));
+            if (valid && focus != null && (renderQueue.Contains(photo) || (tileOnly && visible.Contains(photo))))
             {
                 Publish(photo, loaded, tileOnly, encoded == null ? watch.Elapsed.TotalMilliseconds : 0);
                 changed(photo);

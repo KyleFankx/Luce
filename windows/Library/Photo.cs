@@ -122,7 +122,7 @@ namespace Luce
     {
         public int Width, Height, Orientation, Stars;
         public long Bytes;
-        public string Camera, Date, Lens, Exposure;
+        public string Camera, Date, Lens, Exposure, LensCorrection;
         // True only when the decoded samples have not passed through an ICC transform.
         public bool SourcePixels;
         public bool Rejected, Embedded, Sensor;
@@ -239,14 +239,19 @@ namespace Luce
             data.Date = MetadataText(exif(36867) ?? Tag(m, ifd + "{ushort=306}"));
             double f = Ratio(exif(33437)), t = Ratio(exif(33434)), lengthMm = Ratio(exif(37386));
             int iso = Number(exif(34855), 0);
-            data.Exposure = string.Join("   ", new[]
+            data.Exposure = FormatExposure(lengthMm, f, t, iso);
+            return data;
+        }
+
+        internal static string FormatExposure(double lengthMm, double f, double t, int iso)
+        {
+            return string.Join("   ", new[]
             {
                 lengthMm > 0 ? lengthMm.ToString("0.#") + " mm" : null,
                 f > 0 ? "ƒ/" + f.ToString("0.#") : null,
                 t > 0 ? (t < 0.5 ? "1/" + Math.Round(1 / t) : t.ToString("0.##")) + " s" : null,
                 iso > 0 ? "ISO " + iso : null
             }.Where(s => s != null));
-            return data;
         }
     }
 }

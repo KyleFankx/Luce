@@ -15,6 +15,7 @@ namespace Luce
         {
             public string Id, Title, Default, Gesture;
             public Action Run;
+            public int Step;
             public bool Global, Repeat;
         }
 
@@ -35,6 +36,11 @@ namespace Luce
             return modifier == ModifierKeys.Control ? "Ctrl" : modifier.ToString();
         }
 
+        void BindStep(string id, string title, string key, int step)
+        {
+            shortcuts.Add(new Shortcut { Id = id, Title = title, Default = key, Gesture = key, Step = step, Global = true });
+        }
+
         void Bind(string id, string title, string gesture, Action run, bool global = false, bool repeat = false)
         {
             shortcuts.Add(new Shortcut { Id = id, Title = title, Default = gesture, Gesture = gesture, Run = run, Global = global, Repeat = repeat });
@@ -42,8 +48,8 @@ namespace Luce
 
         void SetupShortcuts()
         {
-            Bind("previous", "上一张", "Left", () => Move(-1), true, true);
-            Bind("next", "下一张", "Right", () => Move(1), true, true);
+            BindStep("previous", "上一张", "Left", -1);
+            BindStep("next", "下一张", "Right", 1);
             Bind("compare", "对比 / 退出对比", "C", CompareNext);
             Bind("graph", "显示或隐藏直方图", "G", ToggleGraph);
             Bind("channel", "切换 RGB 通道", "Shift+G", CycleGraph);
@@ -81,8 +87,8 @@ namespace Luce
                 Stop();
                 Select(photos.Count - 1);
             });
-            Bind("previousPage", "上一张（备用）", "PageUp", () => Move(-1), true, true);
-            Bind("nextPage", "下一张（备用）", "PageDown", () => Move(1), true, true);
+            BindStep("previousPage", "上一张（备用）", "PageUp", -1);
+            BindStep("nextPage", "下一张（备用）", "PageDown", 1);
             Bind("file", "打开照片", "Ctrl+O", OpenFile, true);
             Bind("folder", "打开文件夹", "Ctrl+Shift+O", OpenFolder, true);
             Bind("settings", "设置", "Ctrl+OemComma", Settings, true);
@@ -288,10 +294,9 @@ namespace Luce
             Key k = e.Key == Key.System ? e.SystemKey : e.Key;
             var mod = Keyboard.Modifiers;
             if (mod.HasFlag(ModifierKeys.Windows) || (k == Key.F4 && mod.HasFlag(ModifierKeys.Alt))) return;
-            if ((Navigating || openingSteps.Count > 0) && k == Key.Escape && recording == null && (menu == null || !menu.IsOpen))
+            if (Navigating && k == Key.Escape && recording == null && (menu == null || !menu.IsOpen))
             {
                 e.Handled = true;
-                openingSteps.Clear();
                 if (slide.IsEnabled) Stop();
                 else StopNavigation();
                 if (fullScreen) Fullscreen();
@@ -357,8 +362,8 @@ namespace Luce
             var command = shortcuts.FirstOrDefault(x => x.Gesture == gesture);
             if (command == null || (!command.Global && Current == null) || (busy && command.Id != "screen")) return;
             e.Handled = true;
-            if (!e.IsRepeat || command.Repeat)
-                command.Run();
+            if (command.Step != 0) Move(command.Step, k, e.IsRepeat, e.Timestamp);
+            else if (!e.IsRepeat || command.Repeat) command.Run();
         }
     }
 }

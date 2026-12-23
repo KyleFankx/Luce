@@ -13,7 +13,6 @@ namespace Luce
         CancellationTokenSource opening;
         bool addingFolders;
         bool ReplacingLibrary { get { return opening != null && !opening.IsCancellationRequested && !addingFolders; } }
-        readonly List<int> openingSteps = new List<int>();
         readonly List<LibrarySource> pendingAdditions = new List<LibrarySource>();
 
         internal void Open(params string[] paths)
@@ -55,7 +54,6 @@ namespace Luce
         void CancelOpen()
         {
             if (opening != null) opening.Cancel();
-            openingSteps.Clear();
             pendingAdditions.Clear();
         }
 
@@ -93,10 +91,7 @@ namespace Luce
                 if (addingFolders)
                     MergeLibrary(batch.Photos);
                 else
-                {
                     Reset(batch.Photos, batch.First, fromFavorites);
-                    foreach (int step in openingSteps) QueueStep(step);
-                }
                 if (batch.Skipped > 0) Notify("已跳过 " + batch.Skipped + " 个无法读取的项目");
                 else if (addingFolders) Notify("已添加 " + added + " 张    ·    共 " + photos.Count + " 张");
             }
@@ -112,7 +107,6 @@ namespace Luce
                 {
                     opening = null;
                     addingFolders = false;
-                    openingSteps.Clear();
                     if (pendingAdditions.Count > 0)
                     {
                         var next = pendingAdditions.ToArray();
@@ -127,9 +121,9 @@ namespace Luce
         // live views by identity without tearing down zoom, HDR or the decoder queue.
         void MergeLibrary(List<Photo> merged)
         {
+            cache.Reindex(merged);
             ReindexSelection(merged);
             isFavorites = false;
-            cache.Reindex(merged);
             if (menu != null) menu.IsOpen = false;
             ResetStrip();
             UpdateLocation();
@@ -137,7 +131,6 @@ namespace Luce
             Plan();
             PaintStrip();
             if (Comparing) ArrangePanes(false);
-            Advance();
             if (panelMode == PanelMode.Stacks) RefreshStacks();
             if (panelMode == PanelMode.Review && reviewing == null) ShowReview();
             if (panelMode == PanelMode.Compress && exporting == null) ClosePanel();
@@ -146,7 +139,7 @@ namespace Luce
         void UpdatePosition()
         {
             position.Text = (isFavorites ? "收藏  " : "") + (index + 1) + " / " + photos.Count +
-                (Navigating ? "    → " + (TargetIndex + 1) + "…" : "");
+                (Navigating ? "    → " + (pendingIndex + 1) + "…" : "");
         }
 
         void UpdateLocation()

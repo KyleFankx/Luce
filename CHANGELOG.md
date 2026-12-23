@@ -1,5 +1,24 @@
 # Luce · 版本记录
 
+## [1.8.1](https://github.com/KyleFankx/Luce/releases/tag/v1.8.1) · 2026-12-23
+
+- 默认用 RAW 内嵌数据校正畸变、暗角。可在「设置 → 预览」关闭，照片信息列出实际应用项。缺失或不支持的项目会跳过，直方图随渲染结果更新。
+- 等图时忽略追加的方向键输入，松开长按即停。预加载、预渲染默认前后各 25 张，可设置缓存上限。资源充足时并行解码两张 RAW。
+- 拖动胶片带上沿调整尺寸，双击复位。底栏增加拍摄时间和曝光参数。
+- 新版仅检查并提示更新，点击红点前往 GitHub 手动下载。保留旧客户端读取的签名更新清单。
+
+Embedded RAW lens correction is on by default. View the applied corrections with **I**, or disable them in Settings → Preview. The viewer now drops repeated input during waits, supports a cache budget and parallel RAW decoding, and adds a resizable filmstrip and exposure readout. Updates are notification-only in this build.
+
+[验收与限制 · Tests and limitations](https://github.com/KyleFankx/Luce/blob/v1.8.1/docs/QA.md)
+
+## 1.8.0 · 本地候选版
+
+- 等待照片时仅保留一次翻片操作。长按松开即停，切换成功后才移动缓存范围。
+- 预加载和预渲染默认前后各 25 张。新增缓存上限，分别显示目标、实际数量、机内预览数和内存限制原因。
+- 资源充足时可同时处理两张 RAW。减少传感器缓冲的驻留时间，后台和缩放卡顿时减少并行任务。
+- 拖动胶片带上沿调整大小，双击恢复默认。底栏右侧显示拍摄时间与参数，窄窗口自动收起。
+- 更新检查只显示红点，点击打开 GitHub 发布页。已移除自动下载和退出时安装。
+
 ## [1.7.5](https://github.com/KyleFankx/Luce/releases/tag/v1.7.5) · 2026-12-20
 
 - 在单图和对比视图中，可将适屏照片直接拖到桌面、文件夹或支持文件拖放的软件。拖到文件夹时复制原文件，原片留在原处。
