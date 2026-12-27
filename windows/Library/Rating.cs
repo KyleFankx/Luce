@@ -282,8 +282,43 @@ namespace Luce
             }
         }
 
+        // Only the sidecar needs rollback. The JPEG is replaced last, never in place.
+        internal static long SavePair(string jpg, string raw, int stars, out long rawBytes)
+        {
+            string target = Sidecar(raw);
+            string backup = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            byte[] written;
+            if (!IsJpeg(jpg) || !Photo.IsRaw(raw) ||
+                !PhotoLibrary.Paths.Equals(Path.ChangeExtension(jpg, null), Path.ChangeExtension(raw, null)))
+                throw new ArgumentException("无效的 JPG 和 RAW 配对。");
+            bool existed = File.Exists(target);
+            rawBytes = Save(raw, stars, backup, out written);
+            long size;
+            try { size = Save(jpg, stars); }
+            catch (Exception error)
+            {
+                if (!File.ReadAllBytes(target).SequenceEqual(written))
+                    throw new IOException("XMP 已被其他程序更改，请检查两份评分。", error);
+                if (File.Exists(backup)) File.Replace(backup, target, null);
+                else if (!existed) File.Delete(target);
+                else throw new IOException("无法还原 XMP，请检查两份评分。", error);
+                throw;
+            }
+            try { File.Delete(backup); }
+            catch (IOException e) { System.Diagnostics.Trace.TraceWarning(e.Message); }
+            catch (UnauthorizedAccessException e) { System.Diagnostics.Trace.TraceWarning(e.Message); }
+            return size;
+        }
+
         public static long Save(string path, int stars)
         {
+            byte[] ignored;
+            return Save(path, stars, null, out ignored);
+        }
+
+        static long Save(string path, int stars, string backup, out byte[] written)
+        {
+            written = null;
             if (stars < 0 || stars > 5)
                 throw new ArgumentOutOfRangeException("stars");
             bool jpeg = IsJpeg(path);
@@ -308,8 +343,8 @@ namespace Luce
                     }
                     else
                     {
-                        var xml = Update(replace ? XmpDocument.ReadFile(target) : null, stars);
-                        output.Write(xml, 0, xml.Length);
+                        written = Update(replace ? XmpDocument.ReadFile(target) : null, stars);
+                        output.Write(written, 0, written.Length);
                     }
 
                     output.Flush(true);
@@ -320,7 +355,7 @@ namespace Luce
                 {
                     if (File.GetLastWriteTimeUtc(target) != modified)
                         throw new IOException("其他程序正在修改此文件，请重新打开照片。");
-                    File.Replace(temp, target, null);
+                    File.Replace(temp, target, backup);
                 }
                 else
                     File.Move(temp, target);

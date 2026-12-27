@@ -157,6 +157,9 @@ namespace Luce
             });
             hdrSwitch = Switch("HDR 色调映射预览", "hdr", ToggleHdr);
             hdrSwitch.IsEnabled = Current != null;
+            var pairs = Switch("合并同名 JPG 和 RAW", null, TogglePairs);
+            pairs.IsChecked = mergePairs;
+            pairs.ToolTip = "同目录一对一合并，优先 JPG。打星同步写入 JPG 与 RAW 的 XMP。";
             var lens = Switch("RAW 镜头配置文件校正", null, delegate
             {
                 lensCorrection = !lensCorrection;

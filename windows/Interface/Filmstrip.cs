@@ -75,8 +75,8 @@ namespace Luce
             {
                 BorderBrush = selected ? White : compared ? Yellow : Brushes.Transparent;
                 Background = selected ? Active : Inactive;
-                ToolTip = Item.FileName + "   ·   " + ModifierName(modifier) + " + 单击对比" +
-                    (Item.IsCamera ? "" : "   ·   拖出原文件");
+                ToolTip = Item.FileName + (Item.Partner == null ? "" : "\n" + Item.Partner.Name) + "   ·   " + ModifierName(modifier) + " + 单击对比" +
+                    (Item.IsCamera ? "" : Item.Partner == null ? "   ·   拖出原文件" : "   ·   拖出格式见星级分组");
                 image.Source = Item.Inspection == null ? Item.Thumb : Item.Inspection.Thumbnail;
                 if (turns != Item.Turns)
                 {
@@ -84,7 +84,7 @@ namespace Luce
                     image.LayoutTransform = turns == 0 ? Transform.Identity : new RotateTransform(90 * turns);
                 }
 
-                score.Text = Item.Broken ? "无法预览" : (liked ? "♥ " : "") + new string('★', Item.Stars);
+                score.Text = Item.Broken ? "无法预览" : (Item.Partner == null ? "" : "J+R ") + (liked ? "♥ " : "") + new string('★', Item.Jpeg.Stars);
                 score.Visibility = score.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             }
         }

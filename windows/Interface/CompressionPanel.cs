@@ -52,7 +52,7 @@ namespace Luce
             OpenPanel(PanelMode.Compress, 348);
             PanelHeading("压缩导出");
             var item = Current;
-            var jpgs = photos.Where(p => !p.IsCamera && Rating.IsJpeg(p.FileName)).ToArray();
+            var jpgs = photos.Select(p => p.Jpeg).Where(p => !p.IsCamera && Rating.IsJpeg(p.FileName)).ToArray();
             bool single = Rating.IsJpeg(item.FileName);
             if (jpgs.Length == 0)
             {

@@ -54,7 +54,7 @@ namespace Luce
                 return;
             }
 
-            if (item.Stars == rating && (rating != 0 || !item.Rejected)) return;
+            if (item.Partner == null && item.Stars == rating && (rating != 0 || !item.Rejected)) return;
             ratings.Set(item, rating);
             RefreshRating();
             if (panelMode == PanelMode.Stacks) RefreshStacks();
@@ -64,7 +64,7 @@ namespace Luce
 
         void RatingFailed(Photo item, Exception error)
         {
-            if (item == Current)
+            if (Current != null && (item == Current || item.Partner == Current))
                 RefreshRating();
             PaintStrip();
             Error(item.Name + " 评分未保存", error);
@@ -210,7 +210,9 @@ namespace Luce
             if (!RequireLocalPhoto() || busy || exiting) return;
             Stop();
             var item = Current;
-            if (MessageBox.Show(this, "将「" + (MultipleFolders ? item.FileName : item.Name) + "」移到回收站？", "Luce", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            string question = "将「" + (MultipleFolders ? item.FileName : item.Name) + "」移到回收站？";
+            if (item.Partner != null) question += "\n同组的「" + item.Partner.Name + "」将保留。";
+            if (MessageBox.Show(this, question, "Luce", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
             if (item != Current || !SelectionReady()) return;
             busy = true;
             CancelOpen();
@@ -219,7 +221,13 @@ namespace Luce
                 await ratings.DrainAsync();
                 IO.FileSystem.DeleteFile(item.FileName, IO.UIOption.OnlyErrorDialogs, IO.RecycleOption.SendToRecycleBin, IO.UICancelOption.ThrowException);
                 var list = new List<Photo>(photos);
-                list.Remove(item);
+                if (item.Partner == null) list.Remove(item);
+                else
+                {
+                    list[index] = item.Partner;
+                    item.Partner.Partner = null;
+                    item.Partner = null;
+                }
                 busy = false;
                 Reset(list, Math.Min(index, list.Count - 1), isFavorites);
                 Notify("已移到回收站");
@@ -341,6 +349,11 @@ namespace Luce
             };
             var d = Current.Data;
             field("文件名", Current.Name);
+            if (Current.Partner != null)
+            {
+                Option(PairCommand, "file-image", SwapPair);
+                field("同组文件", Current.Partner.Name);
+            }
             if (d != null)
             {
                 field(d.Sensor ? "RAW 解码" : d.Embedded ? "内嵌预览" : "尺寸", d.W + " × " + d.H + "    " + d.Size);
@@ -359,7 +372,7 @@ namespace Luce
                 field("拍摄参数", d.Exposure);
             }
 
-            field("评分位置", Current.IsCamera ? "相机直连只读，请用读卡器评分" :
+            field("评分位置", Current.Partner != null ? "JPG 元数据 + RAW 的 XMP" : Current.IsCamera ? "相机直连只读，请用读卡器评分" :
                 Rating.IsJpeg(Current.FileName) ? "照片内的 XMP 星级" : Path.GetFileName(Rating.Sidecar(Current.FileName)));
             field("所在文件夹", Current.Folder);
         }

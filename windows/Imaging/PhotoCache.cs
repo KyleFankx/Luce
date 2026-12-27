@@ -124,12 +124,12 @@ namespace Luce
         }
 
         public void Plan(List<Photo> photos, int selected, int travel, int start, int stop,
-            Photo[] onScreen, int pendingIndex = -1)
+            Photo[] onScreen, int pendingIndex = -1, Photo alternate = null)
         {
             if (photos != collection) Clear();
             // Prioritize the requested frame without moving the window until it is shown.
             int target = pendingIndex < 0 ? selected : pendingIndex;
-            var current = target < 0 ? null : photos[target];
+            var current = alternate ?? (target < 0 ? null : photos[target]);
             // Only the temporary Ctrl+R alternate is tied to a visible pane.
             if (focus != null && current != focus && !onScreen.Contains(focus)) focus.Inspection = null;
             foreach (var photo in pinned)

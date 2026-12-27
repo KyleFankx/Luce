@@ -10,6 +10,7 @@
 | Ctrl+O · Ctrl+Shift+O | 打开照片 / 文件夹 | Open files / folders |
 | Ctrl+A · Ctrl+Shift+A | 追加照片 / 文件夹 | Append files / folders |
 | 1–5 · 0 | 打星 / 清除 | Rate / clear |
+| Ctrl+J | 同组 JPG / RAW 切换，再按一次取消等待 | Switch paired JPG / RAW or cancel a pending switch |
 | Ctrl+Shift+G | 按星级分组 | Rating stacks |
 | 拖动适屏照片或缩略图 | 将单张原文件拖到桌面、文件夹或支持文件拖放的软件 | Drag the original file from a fitted photo or thumbnail |
 | 拖动放大的照片 | 平移画面，拖出文件请用底部缩略图 | Pan a zoomed photo, or drag its thumbnail to copy the file |
@@ -30,3 +31,5 @@
 | Ctrl+C · Ctrl+E | 复制照片 / 在文件夹中显示 | Copy file / reveal in Explorer |
 | Ctrl+P · Delete | 打印 / 确认后移到回收站 | Print / confirm recycling |
 | Ctrl+, · F1 | 设置 / 键盘与鼠标 | Settings / bindings |
+
+开启「设置 → 预览 → 合并同名 JPG 和 RAW」后，同一目录内唯一对应的一对文件占一格。先看 JPG，按 Ctrl+J 查看 RAW。星级分组按 JPG 评分，手动评分同步写入两份。可选合并拖出、仅 JPG 或仅 RAW。分组拖出含已有 XMP，单组直接拖出只含照片。收藏与删除仅作用于正在显示的文件。

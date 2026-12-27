@@ -126,6 +126,8 @@ namespace Luce
     {
         public readonly Photo Item;
         public readonly int Revision;
+        readonly Photo partner;
+        DateTime rawTime, xmpTime;
         public DateTime Modified, SidecarModified;
         public int Existing;
         public Verdict Result;
@@ -133,13 +135,16 @@ namespace Luce
         {
             Item = photo;
             Revision = photo.Revision;
+            partner = photo.Partner;
         }
 
-        public bool CanApply { get { return Result != null && Item.Revision == Revision && Existing == 0 && Item.Unrated; } }
+        public bool CanApply { get { return Result != null && Item.Partner == partner && Item.Revision == Revision && Existing == 0 && Item.Unrated; } }
 
         public bool Unchanged()
         {
             string path = Item.FileName;
+            if (partner != null && (!File.Exists(partner.FileName) || File.GetLastWriteTimeUtc(partner.FileName) != rawTime ||
+                File.GetLastWriteTimeUtc(Rating.Sidecar(partner.FileName)) != xmpTime)) return false;
             return File.Exists(path) && File.GetLastWriteTimeUtc(path) == Modified && (Rating.IsJpeg(path) || File.GetLastWriteTimeUtc(Rating.Sidecar(path)) == SidecarModified);
         }
 
@@ -151,6 +156,13 @@ namespace Luce
                 SidecarModified = File.GetLastWriteTimeUtc(Rating.Sidecar(path));
             var loaded = Decoder.Load(path, 1536, null, true);
             Existing = loaded.Data.Rejected ? -1 : loaded.Data.Stars;
+            if (partner != null)
+            {
+                rawTime = File.GetLastWriteTimeUtc(partner.FileName);
+                xmpTime = File.GetLastWriteTimeUtc(Rating.Sidecar(partner.FileName));
+                if (Existing == 0) Existing = Rating.ReadSidecar(partner.FileName, -2);
+                if (Existing == -2 && !File.Exists(Rating.Sidecar(partner.FileName))) Existing = 0;
+            }
             if (!Unchanged())
                 throw new IOException("照片已更改");
             // Re-encode only RGB pixels. Neither camera metadata nor file names enter the request.

@@ -154,7 +154,7 @@ namespace Luce
             var onScreen = Comparing ? panes.Select(p => photos[p.Index]).ToArray() :
                 pendingIndex >= 0 ? new[] { Current } : new Photo[0];
             cache.ShowHistogram = showGraph;
-            cache.Plan(photos, index, direction, FirstVisible, LastVisible, onScreen, pendingIndex);
+            cache.Plan(photos, index, direction, FirstVisible, LastVisible, onScreen, pendingIndex, pendingPair);
         }
 
         void BindPhoto(PhotoImage view, Photo photo)
@@ -221,7 +221,7 @@ namespace Luce
             for (int i = 0; i < stars.Length; i++)
             {
                 stars[i].IsEnabled = !Current.IsCamera;
-                bool filled = i < Current.Stars;
+                bool filled = i < Current.Jpeg.Stars;
                 if (Equals(stars[i].Tag, filled)) continue;
                 stars[i].Tag = filled;
                 stars[i].Content = Icon("star", 15, filled ? Yellow : Dim, filled);

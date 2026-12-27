@@ -12,6 +12,8 @@ namespace Luce
         public const string Raw = ".nef .nrw .cr2 .cr3 .arw .raf .rw2 .orf .dng .pef .srw .raw";
         public const string Types = ".jpg .jpeg .jfif .jpe .png .bmp .webp .tif .tiff .gif .heic .heif .avif " + Raw;
         public readonly string FileName;
+        public Photo Partner;
+        public Photo Jpeg { get { return Partner != null && IsRaw(FileName) ? Partner : this; } }
         public readonly string Key;
         readonly Func<byte[]> readCamera;
         public bool IsCamera { get { return readCamera != null; } }

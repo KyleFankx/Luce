@@ -621,6 +621,8 @@ namespace Luce
             if (Current != null)
             {
                 if (!openPhoto.IsVisible) PhotoMenuItems(items);
+                if (Current.Partner != null)
+                    add("file-image", PairCommand, KeyHint("pair"), SwapPair);
                 if (RawPreview.Supports(Current.FileName))
                     add("file-image", RawCommand, KeyHint("raw"), InspectRaw);
                 if (!Current.IsCamera && !favorite.IsVisible)

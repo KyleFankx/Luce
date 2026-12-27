@@ -14,6 +14,16 @@ namespace Luce
     partial class Viewer
     {
         CancellationTokenSource grouping;
+        RatingStack.Format dragFormat;
+
+        void FormatChoices()
+        {
+            Choices(new[] { "合并拖出", "仅 JPG", "仅 RAW" }, (int)dragFormat, i =>
+            {
+                dragFormat = (RatingStack.Format)i;
+                RefreshStacks();
+            });
+        }
 
         void CancelStacks()
         {
@@ -35,15 +45,19 @@ namespace Luce
             var source = grouping = new CancellationTokenSource();
             var token = source.Token;
             fields.Children.Clear();
+            if (mergePairs) FormatChoices();
+            var format = mergePairs ? dragFormat : RatingStack.Format.Both;
             var note = Caption(ratings.IsSaving ? "正在保存评分…" : "正在读取本次列表的星级…");
             try
             {
                 await ratings.DrainAsync();
                 token.ThrowIfCancellationRequested();
-                var items = photos.Where(p => !p.IsCamera).Select(p => new RatingStack.Entry(p)).ToArray();
+                var items = photos.Where(p => !p.IsCamera).Select(p => new RatingStack.Entry(p, format))
+                    .Where(e => e.Files.Length > 0).ToArray();
                 var groups = await Task.Run(() => RatingStack.Collect(items, token), token);
                 token.ThrowIfCancellationRequested();
-                note.Text = "当前列表  ·  " + items.Length + " 张" + (items.Length < photos.Count ? "（已跳过直连相机）" : "");
+                note.Text = "符合条件  ·  " + items.Length + " 张" + (photos.Any(p => p.IsCamera) ? "（已跳过直连相机）" : "");
+                if (items.Any(e => e.Item.Partner != null)) Caption("每对按 JPG 星级归组。上方选项也适用于单组拖出。");
                 var covers = new Dictionary<Photo, Image>();
                 for (int n = 5; n >= 0; n--)
                     if (groups[n].Count > 0) covers.Add(groups[n].Cover, StackRow(n, groups[n]));

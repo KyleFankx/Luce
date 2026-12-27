@@ -55,11 +55,14 @@ namespace Luce
             TogglePane(index + 1 < photos.Count ? index + 1 : index - 1);
         }
 
-        void ClearPanes()
+        void ClearPanes(int keep = -1)
         {
             foreach (var item in panes)
                 ReleasePane(item);
+            var removed = panes.ToArray();
             panes.Clear();
+            foreach (var pane in removed)
+                if (pane.Index != keep) RestoreJpeg(pane.Index);
             PlacePanel();
             board.Visibility = Visibility.Collapsed;
             canvas.Visibility = Visibility.Visible;
@@ -83,6 +86,7 @@ namespace Luce
             {
                 ReleasePane(existing);
                 panes.Remove(existing);
+                RestoreJpeg(target);
                 if (panes.Count == 1)
                 {
                     Select(panes[0].Index);

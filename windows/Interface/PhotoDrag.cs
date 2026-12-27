@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -56,7 +57,8 @@ namespace Luce
             if (photo == null) return null;
             if (photo != Current && (!thumbnail || photo != Pending)) return null;
             if (photo.IsCamera) { Notify("相机直连仅供查看，请换用读卡器拖出原片"); return null; }
-            return new[] { photo.LocalPath };
+            if (photo.Partner == null) return new[] { photo.LocalPath };
+            return RatingStack.Files(photo, dragFormat).ToArray();
         }
 
         static DataObject FileDrop(string[] files)

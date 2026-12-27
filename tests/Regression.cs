@@ -177,12 +177,120 @@ namespace Luce
                 await CheckFolders(folder);
                 await CheckFilmstrip();
                 CheckUpdates();
+                await CheckPairs(folder);
                 CheckBusyClose();
             }
             finally
             {
                 foreach (string file in files) File.Delete(file);
                 Directory.Delete(folder);
+            }
+        }
+
+        async Task CheckPairs(string folder)
+        {
+            string jpg = Path.Combine(folder, "Pair.JPG");
+            string raw = Path.Combine(folder, "pair.nef");
+            string sidecar = Rating.Sidecar(raw);
+            var sample = Environment.GetEnvironmentVariable("LUCE_TEST_NEF");
+            File.Copy("windows/Assets/cover.jpg", jpg);
+            if (sample == null) File.WriteAllBytes(raw, new byte[] { 1, 2, 3 });
+            else File.Copy(sample, raw);
+            try
+            {
+                var a = new Photo(jpg);
+                var b = new Photo(raw);
+                var other = new Photo(Path.Combine(folder, "elsewhere", "pair.nef"));
+                Require(PhotoPairs.Group(new List<Photo> { a, other }).Count == 2, "Cross-folder match");
+                Require(PhotoPairs.Group(new List<Photo> { a, b, new Photo(Path.ChangeExtension(raw, ".arw")) }).Count == 3,
+                    "Ambiguous RAWs merged");
+                Require(PhotoPairs.Group(new List<Photo> { a, b, other }).Count == 2 && a.Partner == b, "Pair missing");
+                int errors = 0;
+                var writer = new RatingQueue((p, e) => errors++);
+                Require(await writer.ApplySuggestionAsync(a, 1, a.Revision, () => true) &&
+                    PhotoData.ReadStars(jpg) == 1 && Rating.ReadSidecar(raw, -2) == 1, "Paired suggestion");
+                writer.Set(a, 2);
+                writer.Set(b, 4);
+                await writer.DrainAsync();
+                Require(errors == 0 && PhotoData.ReadStars(jpg) == 4 && Rating.ReadSidecar(raw, -2) == 4, "Paired write");
+                var original = File.ReadAllBytes(sidecar);
+                File.SetAttributes(jpg, FileAttributes.ReadOnly);
+                try
+                {
+                    writer.Set(a, 5);
+                    await writer.DrainAsync();
+                    Require(errors == 1 && a.Stars == 4 && b.Stars == 4 && File.ReadAllBytes(sidecar).SequenceEqual(original),
+                        "Failed JPG write changed XMP");
+                }
+                finally { File.SetAttributes(jpg, FileAttributes.Normal); }
+                writer.Set(b, 0);
+                await writer.DrainAsync();
+                Require(PhotoData.ReadStars(jpg) == 0 && Rating.ReadSidecar(raw, -2) == 0, "Pair clearing");
+                mergePairs = true;
+                SavePreferences();
+                mergePairs = false;
+                ReadPreferences();
+                Require(mergePairs, "Pair setting not saved");
+                Open(jpg, Path.Combine(folder, "1.jpg"));
+                await Until(() => opening == null && photos.Count == 2, "Pair start");
+                AddPaths(new[] { raw });
+                await Until(() => opening == null && photos.Count == 2 && photos[1].Original != null, "Pair append");
+                Select(1);
+                await Until(() => Current.FileName == jpg && Current.LoadFinished, "Prefer JPEG");
+                Require(Current.Partner != null && Current.Partner.Original == null && Current.Partner.Data == null,
+                    "RAW decoded before requested");
+                Rate(3);
+                await ratings.DrainAsync();
+                ToggleStacks();
+                await Until(() => grouping == null, "Pair groups");
+                Require(fields.Children.OfType<Grid>().Any(row => ((RatingStack)row.Tag).Paths.Contains(raw)),
+                    "Missing RAW in stack panel");
+                ToggleStacks();
+                Require(PhotoData.ReadStars(jpg) == 3 && Rating.ReadSidecar(raw, -2) == 3, "Viewer rating");
+                foreach (var format in new[] { RatingStack.Format.Both, RatingStack.Format.Raw, RatingStack.Format.Jpeg })
+                {
+                    dragFormat = format;
+                    var entry = new RatingStack.Entry(Current, format);
+                    var stack = RatingStack.Collect(new[] { entry }, System.Threading.CancellationToken.None)[3];
+                    var expected = format == RatingStack.Format.Both ? new[] { jpg, raw, sidecar } :
+                        format == RatingStack.Format.Raw ? new[] { raw, sidecar } : new[] { jpg };
+                    Require(stack.Count == 1 && stack.Paths.SequenceEqual(expected), "Wrong stack export");
+                    Require(PhotoDragPaths(Current, false).SequenceEqual(expected.Where(f => f != sidecar)), "Drag format");
+                }
+                var held = picture.Source;
+                SwapPair();
+                Require(Current.FileName == jpg && picture.Source == held && pendingPair != null, "Pair black frame");
+                SwapPair();
+                Require(!Navigating && Current.FileName == jpg, "Cancel pair");
+                SwapPair();
+                await Until(() => Current.FileName == raw && Current.LoadFinished, "Switch to RAW");
+                if (sample != null)
+                    Require(Current.Data.Sensor && Current.Stars == 3 && picture.Source == Current.Original, "Real NEF");
+                SwapPair();
+                await Until(() => Current.FileName == jpg && Current.Original != null, "Back to JPG");
+                TogglePane(0);
+                SwapPair();
+                await Until(() => Current.FileName == raw && Current.LoadFinished, "Pair compare");
+                Require(Comparing && panes.Count == 2, "Pair lost comparison");
+                AddPaths(new[] { Path.Combine(folder, "10.jpg") });
+                await Until(() => opening == null, "Append during RAW comparison");
+                Require(Comparing && Current.FileName == raw && panes.Count == 2, "Append reset comparison");
+                Select(0);
+                await Until(() => !Navigating && Current == photos[0], "Leave RAW");
+                Require(photos.Any(p => p.FileName == jpg), "RAW left in preload window");
+                Select(photos.FindIndex(p => p.FileName == jpg));
+                await Until(() => Current.FileName == jpg && Current.Original != null, "Restore JPEG");
+                TogglePairs();
+                await Until(() => photos.Count == 4 && photos.All(p => p.LoadFinished), "Split");
+                Require(Current.FileName == jpg && photos.All(p => p.Partner == null), "Split lost selection");
+                Console.WriteLine("Pairing, append, ratings, rollback, drag, split and switching passed. Real NEF: " + (sample != null));
+            }
+            finally
+            {
+                Reset(new List<Photo>(), -1, false);
+                File.Delete(jpg);
+                File.Delete(raw);
+                File.Delete(sidecar);
             }
         }
 

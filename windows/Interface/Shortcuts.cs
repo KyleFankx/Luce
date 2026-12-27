@@ -96,6 +96,7 @@ namespace Luce
             Bind("addFolder", "添加文件夹", "Ctrl+Shift+A", AddFolders, true);
             Bind("addFile", "添加照片", "Ctrl+A", AddFiles);
             Bind("stacks", "按星级分组", "Ctrl+Shift+G", ToggleStacks);
+            Bind("pair", "切换同组 JPG / RAW", "Ctrl+J", SwapPair);
             Bind("raw", "原始 RAW / 机内预览", "Ctrl+R", InspectRaw);
             try
             {

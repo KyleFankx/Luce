@@ -70,12 +70,12 @@ namespace Luce
             var token = source.Token;
             try
             {
-                var existing = addingFolders ? photos.ToArray() : new Photo[0];
+                var existing = addingFolders ? PhotoPairs.Expand(photos).ToArray() : new Photo[0];
                 var batch = await Task.Run(() => fromFavorites ? PhotoLibrary.ReadFavorites(paths, token) :
                     PhotoLibrary.Read(paths, existing, token), token);
                 token.ThrowIfCancellationRequested();
                 // Added folders keep the original objects and their pending rating writes.
-                if (action != LibraryAction.Add) await ratings.DrainAsync();
+                if (action != LibraryAction.Add || mergePairs) await ratings.DrainAsync();
                 token.ThrowIfCancellationRequested();
                 HideNotice();
 
@@ -88,7 +88,25 @@ namespace Luce
                     return;
                 }
 
-                if (addingFolders)
+                if (mergePairs && !fromFavorites)
+                {
+                    if (addingFolders)
+                    {
+                        if (pendingPair != null) StopNavigation();
+                        var grouped = PhotoPairs.Group(batch.Photos);
+                        // Preserve active RAW views and in-flight selections when adding unrelated files.
+                        var visible = new HashSet<Photo>(panes.Select(p => photos[p.Index])) { Current, Pending };
+                        for (int i = 0; i < grouped.Count; i++)
+                            if (grouped[i].Partner != null && visible.Contains(grouped[i].Partner))
+                                grouped[i] = grouped[i].Partner;
+                        var prior = Current;
+                        MergeLibrary(grouped);
+                        if (!Comparing && !Navigating && prior != prior.Jpeg && !existing.Contains(prior.Jpeg))
+                            RequestPair();
+                    }
+                    else ShowPairs(batch.Photos, batch.Photos[batch.First]);
+                }
+                else if (addingFolders)
                     MergeLibrary(batch.Photos);
                 else
                     Reset(batch.Photos, batch.First, fromFavorites);
@@ -130,6 +148,7 @@ namespace Luce
             CenterStrip();
             Plan();
             PaintStrip();
+            if (panelMode == PanelMode.Info) ShowInfo();
             if (Comparing) ArrangePanes(false);
             if (panelMode == PanelMode.Stacks) RefreshStacks();
             if (panelMode == PanelMode.Review && reviewing == null) ShowReview();
@@ -139,12 +158,13 @@ namespace Luce
         void UpdatePosition()
         {
             position.Text = (isFavorites ? "收藏  " : "") + (index + 1) + " / " + photos.Count +
-                (Navigating ? "    → " + (pendingIndex + 1) + "…" : "");
+                (pendingPair != null ? (Photo.IsRaw(pendingPair.Name) ? "    → RAW…" : "    → JPG…") :
+                 Navigating ? "    → " + (pendingIndex + 1) + "…" : "");
         }
 
         void UpdateLocation()
         {
-            string name = DisplayName(Current) + (Current.IsCamera ? "    ·    相机只读" : "");
+            string name = DisplayName(Current) + (Current.Partner == null ? "" : "    ·    JPG + RAW") + (Current.IsCamera ? "    ·    相机只读" : "");
             Title = name + "  ·  Luce";
             filename.Text = name;
             filename.ToolTip = Current.FileName;

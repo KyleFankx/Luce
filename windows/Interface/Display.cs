@@ -33,7 +33,7 @@ namespace Luce
         long lastBytes;
         bool showGraph = true;
         int sourceSpace;
-        bool lensCorrection = true;
+        bool lensCorrection = true, mergePairs;
         TextBlock displayStatus, cacheStatus;
         void ReadPreferences()
         {
@@ -58,6 +58,7 @@ namespace Luce
                             saved && int.TryParse(values[7], out left) ? left : ahead,
                             saved && int.TryParse(values[8], out right) ? right : behind);
                     }
+                    mergePairs = values.Length > 12 && values[12] == "1";
                     lensCorrection = values.Length <= 11 || values[11] != "0";
                     autoUpdate = values.Length >= 7 && values[6] == "1";
                     if (values.Length > 9 && int.TryParse(values[9], out code) && code >= 0 && code <= OriginalMemory.MaxGiB)
@@ -83,7 +84,7 @@ namespace Luce
                     sourceSpace.ToString(), showGraph ? "1" : "0", channel.ToString(),
                     cache.Policy.BeforeCount.ToString(), cache.Policy.AfterCount.ToString(), cache.Policy.Automatic ? "1" : "0",
                     autoUpdate ? "1" : "0", cache.Policy.RenderBefore.ToString(), cache.Policy.RenderAfter.ToString(),
-                    cache.MemoryGiB.ToString(), preferredPitch.ToString(), lensCorrection ? "1" : "0" });
+                    cache.MemoryGiB.ToString(), preferredPitch.ToString(), lensCorrection ? "1" : "0", mergePairs ? "1" : "0" });
                 return true;
             }
             catch (Exception)

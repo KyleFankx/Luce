@@ -99,18 +99,25 @@ namespace Luce
             }
 
             token.ThrowIfCancellationRequested();
-            var groups = files.Values.GroupBy(p => p.Folder, Paths).ToList();
+            batch.Photos.AddRange(Sorted(files.Values, token));
+            if (target != null)
+                batch.First = Math.Max(0, batch.Photos.FindIndex(p => Paths.Equals(p.FileName, target)));
+            return batch;
+        }
+
+        public static List<Photo> Sorted(IEnumerable<Photo> files, CancellationToken token)
+        {
+            var sorted = new List<Photo>();
+            var groups = files.GroupBy(p => p.Folder, Paths).ToList();
             groups.Sort((a, b) => FolderOrder(a.Key, b.Key));
             foreach (var group in groups)
             {
                 token.ThrowIfCancellationRequested();
                 var items = group.ToList();
                 items.Sort((a, b) => NaturalOrder(a.Name, b.Name));
-                batch.Photos.AddRange(items);
+                sorted.AddRange(items);
             }
-            if (target != null)
-                batch.First = Math.Max(0, batch.Photos.FindIndex(p => Paths.Equals(p.FileName, target)));
-            return batch;
+            return sorted;
         }
 
         public static FolderBatch ReadFavorites(LibrarySource[] paths, CancellationToken token)

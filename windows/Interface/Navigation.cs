@@ -14,7 +14,8 @@ namespace Luce
         int pendingIndex = -1;
         bool pendingPane, pendingStep, awaitingPaint, repeating;
         Key pendingKey;
-        Photo Pending { get { return pendingIndex < 0 ? null : photos[pendingIndex]; } }
+        Photo pendingPair;
+        Photo Pending { get { return pendingPair ?? (pendingIndex < 0 ? null : photos[pendingIndex]); } }
         bool Navigating { get { return pendingIndex >= 0; } }
         bool FrameReady { get { return !awaitingPaint && Current != null && Current.LoadFinished; } }
         int? paintedAt;
@@ -121,6 +122,7 @@ namespace Luce
         void ClearPending()
         {
             if (scanning != null && scanning == Pending) CancelScan();
+            pendingPair = null;
             pendingIndex = -1;
             pendingKey = Key.None;
             pendingStep = repeating = false;
@@ -147,12 +149,12 @@ namespace Luce
         {
             if (n < 0 || n >= photos.Count || busy || exiting) return;
             if (Navigating && repeating && !Held(pendingKey)) { StopNavigation(); return; }
-            var target = photos[n];
+            var target = pendingPair ?? photos[n];
             bool onScreen = n == index || panes.Any(p => p.Index == n);
 
             // A cache hit goes straight to the normal selection path. A miss keeps
             // the last complete frame and its metadata until this exact target is ready.
-            if (!onScreen && Current != null && Current.Original != null && !target.Broken &&
+            if ((pendingPair != null || (!onScreen && Current != null && Current.Original != null)) && !target.Broken &&
                 (target.Original == null || NeedsHdr(target)))
             {
                 pendingIndex = n;
@@ -164,6 +166,7 @@ namespace Luce
                 return;
             }
 
+            if (pendingPair != null) CommitPair(target);
             ClearPending();
             if (keepPanes && !onScreen)
             {
@@ -174,12 +177,14 @@ namespace Luce
             }
             if (!keepPanes) StopZoom();
             if (!keepPanes && panes.Count > 0)
-                ClearPanes();
+                ClearPanes(n);
             if (scanning != null && scanning != target && !panes.Any(p => photos[p.Index] == scanning))
                 CancelScan();
             if (index >= 0 && n != index)
                 direction = n > index ? 1 : -1;
+            int previous = index;
             index = n;
+            RestoreJpeg(previous);
             zoom = 0;
             pan = new Vector();
             UpdateLocation();

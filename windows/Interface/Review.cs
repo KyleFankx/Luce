@@ -63,7 +63,7 @@ namespace Luce
             {
                 var entry = child.Tag as Photo;
                 if (entry != null)
-                    child.Background = entry == Current ? Subtle : Brushes.Transparent;
+                    child.Background = Current != null && entry.Jpeg == Current.Jpeg ? Subtle : Brushes.Transparent;
             }
         }
 
@@ -108,7 +108,7 @@ namespace Luce
                     {
                         var photo = entry.Item;
                         var v = entry.Result;
-                        var link = ActionButton(fields, null, photo.Name, delegate { Select(photos.IndexOf(photo)); }, double.NaN);
+                        var link = ActionButton(fields, null, photo.Name, delegate { Select(photos.FindIndex(p => p.Jpeg == photo.Jpeg)); }, double.NaN);
                         link.Tag = photo;
                         link.Height = 55;
                         var row = new StackPanel { Width = 277 };
@@ -121,7 +121,7 @@ namespace Luce
                         row.Children.Add(reason);
                         link.ToolTip = MultipleFolders ? photo.FileName + "\n" + v.Reason : v.Reason;
                         link.Content = row;
-                        if (photo == Current)
+                        if (Current != null && photo.Jpeg == Current.Jpeg)
                             link.Background = Subtle;
                     }
 
@@ -206,7 +206,7 @@ namespace Luce
             var start = Primary("开始审片", delegate
             {
                 if (snapshot != photos) return;
-                StartReview(snapshot.Skip(first).Take(n).Select(p => new Candidate(p)).ToArray());
+                StartReview(snapshot.Skip(first).Take(n).Select(p => new Candidate(p.Jpeg)).ToArray());
             });
             Action refresh = delegate
             {
@@ -294,14 +294,14 @@ namespace Luce
         async void ApplyReviews(Candidate[] candidates)
         {
             if (busy || exiting || candidates.Length == 0 || !SelectionReady()) return;
-            string question = "将为 " + candidates.Length + " 张未评分照片写入建议星级。JPG 写入文件，RAW 写入 XMP。继续吗？";
+            string question = "将为 " + candidates.Length + " 张未评分照片写入建议星级。JPG 写入文件，RAW 写入 XMP。合并组同步写入两份。继续吗？";
             if (MessageBox.Show(this, question, "Luce", MessageBoxButton.YesNo,
                 MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
             if (!SelectionReady()) return;
             busy = true;
             CancelOpen();
             int saved = 0;
-            var activePhotos = new HashSet<Photo>(photos);
+            var activePhotos = new HashSet<Photo>(PhotoPairs.Expand(photos));
             try
             {
                 await ratings.DrainAsync();
