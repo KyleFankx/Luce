@@ -16,4 +16,4 @@ For 1.8.1 we selected the upstream LGPL 2.1 option. The matching unmodified LibR
 
 HarmonyOS Sans SC 保持原始字体文件，随应用捆绑，关于页保留名称、版权声明和协议。Inter 保留原始授权。微软运行组件按 Visual Studio 的再分发条款随软件提供。对外分发者需确认自身的微软许可资格。欢迎页伞影为项目生成的配图，截图使用该配图的三个画面和示例路径。相机测试样片不随软件或源码分发。
 
-Build only · [WiX Toolset 5.0.2](https://www.nuget.org/packages/wix/5.0.2) is downloaded for packaging. The compiler is not shipped with Luce.
+Installer · [WiX Toolset 5.0.2](https://www.nuget.org/packages/wix/5.0.2) and [WiX UI 5.0.2](https://www.nuget.org/packages/WixToolset.UI.wixext/5.0.2) supply the MSI build tools and standard installation dialogs. © .NET Foundation and contributors. [MS-RL](https://licenses.nuget.org/MS-RL) · [Corresponding sources](https://github.com/wixtoolset/wix/tree/aa65968c419420d32e3e1b647aea0082f5ca5b78). The portable app does not require WiX.

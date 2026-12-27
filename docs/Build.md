@@ -1,6 +1,6 @@
 # Build and test · 构建与测试
 
-Use Windows x64 and Windows PowerShell 5.1. Luce uses the .NET Framework compiler, WPF and Windows metadata from the OS. No internet or cloud API keys are required to build the portable app. MSI packaging also needs a .NET 8 runtime and downloads a pinned, hash-verified WiX 5.0.2 archive from NuGet.
+Use Windows x64 and Windows PowerShell 5.1. Luce uses the .NET Framework compiler, WPF and Windows metadata from the OS. No internet or cloud API keys are required to build the portable app. MSI packaging also needs a .NET 8 runtime and downloads the pinned, hash-verified WiX 5.0.2 and WixToolset.UI.wixext 5.0.2 archives from NuGet.
 
 ```powershell
 .\packaging\Verify.ps1
@@ -72,3 +72,7 @@ The offline suite tests allowed and rejected redirects. To check the live endpoi
 ~~~powershell
 .\.build\UpdateChecks.exe --live
 ~~~
+
+### Interactive installation
+
+Double-click the MSI for a Chinese per-user wizard. Change the destination on the folder page. Choose a writable folder dedicated to Luce. The wizard remembers the last successful installation path for upgrades. A successful interactive installation waits for Finish. Passive or silent deployment intentionally omits the wizard. The portable EXE needs no installation.
