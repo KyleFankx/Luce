@@ -1,5 +1,15 @@
 # Luce · 版本记录
 
+## [1.8.2](https://github.com/KyleFankx/Luce/releases/tag/v1.8.2) · 2026-12-27
+
+**同一张照片，只翻一次**　在「设置 → 预览」开启「合并同名 JPG 和 RAW」。同一文件夹内唯一对应的一对原片共用一个位置。先看 JPG，需要看 RAW 时按 `Ctrl+J`，再按返回。两张原有评分不同也不会自动改写。按数字键打星时，Luce 同步更新 JPG 元数据和 RAW 的 XMP。
+
+**选好再拖出**　按 `Ctrl+Shift+G`，选择「合并拖出」「仅 JPG」或「仅 RAW」。配对照片按 JPG 的星级归组，拖动整组会把已有的 RAW 评分文件一起带走。直接拖动配对照片也遵循格式选择，只复制照片。删除仅作用于当前显示的文件。
+
+**安装位置可选**　双击 MSI，在「目标文件夹」点击「更改」，选择有写入权限的专用目录。安装成功后，向导会等待你点击「完成」。
+
+JPEG-first paired culling, linked ratings, selective drag-out and a Chinese installer with a folder picker and explicit completion.
+
 ## [1.8.1](https://github.com/KyleFankx/Luce/releases/tag/v1.8.1) · 2026-12-23
 
 - 默认用 RAW 内嵌数据校正畸变、暗角。可在「设置 → 预览」关闭，照片信息列出实际应用项。缺失或不支持的项目会跳过，直方图随渲染结果更新。

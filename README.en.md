@@ -2,9 +2,9 @@
 
 <p align="center"><strong>A keyboard-first photo viewer for culling bursts on Windows</strong></p>
 
-<p align="center"><a href="https://github.com/KyleFankx/Luce-Releases/releases/download/v1.8.1/Luce-1.8.1-x64.msi">Installer · MSI</a>　·　<a href="https://github.com/KyleFankx/Luce-Releases/releases/download/v1.8.1/Luce.exe">Portable · EXE</a>　·　<a href="https://github.com/KyleFankx/Luce-Releases/releases/tag/v1.8.1">What’s new</a>　·　<a href="docs/Shortcuts.md">Shortcuts</a>　·　<a href="README.md">简体中文</a></p>
+<p align="center"><a href="https://github.com/KyleFankx/Luce-Releases/releases/download/v1.8.2/Luce-1.8.2-x64.msi">Installer · MSI</a>　·　<a href="https://github.com/KyleFankx/Luce-Releases/releases/download/v1.8.2/Luce.exe">Portable · EXE</a>　·　<a href="https://github.com/KyleFankx/Luce-Releases/releases/tag/v1.8.2">What’s new</a>　·　<a href="docs/Shortcuts.md">Shortcuts</a>　·　<a href="README.md">简体中文</a></p>
 
-<p align="center"><sub>v1.8.1　 /　 Windows 10 &amp; 11 x64　 /　 .NET Framework 4.8　 /　 Simplified Chinese interface</sub></p>
+<p align="center"><sub>v1.8.2　 /　 Windows 10 &amp; 11 x64　 /　 .NET Framework 4.8　 /　 Simplified Chinese interface</sub></p>
 
 ![Three frames side by side as a pedestrian steps into the light, each with its own histogram](docs/screens/compare.png)
 
@@ -16,7 +16,12 @@ Three steps through a patch of sunlight. Compare the stride and the shadow, then
 
 **Compare at**Compare at the same scale.** Ctrl-click thumbnails to put up to six photos side by side. Scroll to zoom one pane or hold `Ctrl` and scroll to inspect the same spot across all panes. Press `G` to toggle each frame’s histogram and `Shift+G` to cycle channels.
 
-**Drag out a single original.** Drag a photo that fits its pane to the desktop, a folder, or an app that accepts files. When zoomed in, drag the image to pan or its thumbnail to copy the original. Drag a rating stack to include existing XMP sidecars.
+**One exposure, one frame.** Enable JPG + RAW pairing under Settings → Preview. Luce pairs one JPEG and one RAW with the same stem in the same folder. Browse JPEGs first and press `Ctrl+J` to switch to RAW or back. Pairing preserves existing ratings. A new rating updates JPEG metadata and the RAW sidecar together.
+
+**Choose which files to copy.** Open rating stacks with `Ctrl+Shift+G` and select both formats, JPEG only or RAW only. Pairs use the JPEG rating. Drag a stack to include existing RAW sidecars, or drag a pair directly for photos only. Delete affects only the displayed file.
+
+**Choose your installation folder.** Double-click the MSI and select 更改 on the destination page. Choose a writable folder dedicated to Luce. The installer waits for you to click 完成 after success.
+
 
 | Rate without advancing | Copy your picks |
 | :--- | :--- |
@@ -48,11 +53,11 @@ Three steps through a patch of sunlight. Compare the stride and the shadow, then
 
 ## Installation and updates
 
-The [installer](https://github.com/KyleFankx/Luce-Releases/releases/download/v1.8.1/Luce-1.8.1-x64.msi) adds a Start menu shortcut. Run the [portable EXE](https://github.com/KyleFankx/Luce-Releases/releases/download/v1.8.1/Luce.exe) from a writable folder. Both store preferences in your user profile.
+The [installer](https://github.com/KyleFankx/Luce-Releases/releases/download/v1.8.2/Luce-1.8.2-x64.msi) adds a Start menu shortcut. Run the [portable EXE](https://github.com/KyleFankx/Luce-Releases/releases/download/v1.8.2/Luce.exe) from a writable folder. Both store preferences in your user profile.
 
-In 1.8.1, **设置 → 关于 → 自动检查更新** (Settings → About → Check for updates) is off by default. If enabled, Luce checks GitHub at startup. Click the red dot by Settings to open the release page and choose a download. Earlier versions with automatic updates enabled may still download this upgrade.
+In 1.8.2, **设置 → 关于 → 自动检查更新** (Settings → About → Check for updates) is off by default. If enabled, Luce checks GitHub at startup. Click the red dot by Settings to open the release page and choose a download. Earlier versions with automatic updates enabled may still download this upgrade.
 
-KyleFankx signs these builds with a self-signed certificate. Windows may warn or block execution. Check the [file hashes](https://github.com/KyleFankx/Luce-Releases/releases/download/v1.8.1/SHA256SUMS.txt) and [certificate fingerprint](docs/Build.md#signing). You do not need to install the certificate.
+KyleFankx signs these builds with a self-signed certificate. Windows may warn or block execution. Check the [file hashes](https://github.com/KyleFankx/Luce-Releases/releases/download/v1.8.2/SHA256SUMS.txt) and [certificate fingerprint](docs/Build.md#signing). You do not need to install the certificate.
 
 ---
 
