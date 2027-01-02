@@ -93,7 +93,7 @@ namespace Luce
                     if (addingFolders)
                     {
                         if (pendingPair != null) StopNavigation();
-                        var grouped = PhotoPairs.Group(batch.Photos);
+                        var grouped = PhotoPairs.Group(batch.Photos, acrossFolders);
                         // Preserve active RAW views and in-flight selections when adding unrelated files.
                         var visible = new HashSet<Photo>(panes.Select(p => photos[p.Index])) { Current, Pending };
                         for (int i = 0; i < grouped.Count; i++)

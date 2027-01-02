@@ -159,7 +159,13 @@ namespace Luce
             hdrSwitch.IsEnabled = Current != null;
             var pairs = Switch("合并同名 JPG 和 RAW", null, TogglePairs);
             pairs.IsChecked = mergePairs;
-            pairs.ToolTip = "同目录一对一合并，优先 JPG。打星同步写入 JPG 与 RAW 的 XMP。";
+            pairs.ToolTip = "一对一合并，优先 JPG。打星同步写入 JPG 与 RAW 的 XMP。";
+            if (mergePairs)
+            {
+                var across = Switch("允许跨文件夹配对", null, () => SetPairMode(true, !acrossFolders));
+                across.IsChecked = acrossFolders;
+                across.ToolTip = "同目录优先。仅在列表中同名 JPG 和 RAW 各有一份时跨目录合并，评分同步写入。";
+            }
             var lens = Switch("RAW 镜头配置文件校正", null, delegate
             {
                 lensCorrection = !lensCorrection;

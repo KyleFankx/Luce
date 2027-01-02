@@ -1,5 +1,15 @@
 # Luce · 版本记录
 
+## [1.8.3](https://github.com/KyleFankx/Luce/releases/tag/v1.8.3) · 2027-01-02
+
+**跨文件夹配对**　在「设置 → 预览」开启「合并同名 JPG 和 RAW」及「允许跨文件夹配对」，再加入两个文件夹。同目录优先，跨目录只配对列表中同名 JPG 和 RAW 各一份的照片。确认胶片带显示 J+R 后，打星同步写入两份。按 `Ctrl+Shift+G` 选择「合并拖出」即可一起复制。
+
+**按星级清零**　在星级分组中点击「清零」，确认后清除这一组的评分。配对照片按 JPG 星级归组，清零同时更新 JPG 和 RAW 的 XMP，即使拖出格式选了单一格式。此操作无法撤销。
+
+**Cross-folder pairing** is opt-in under Settings → Preview. Same-folder matches take priority. Only unique JPEG and RAW names pair across folders. Check for J+R before rating or copying both files.
+
+**Clear a rating stack** after confirmation. Pairs are grouped by JPEG rating. Clearing affects both members regardless of the copy filter and cannot be undone.
+
 ## [1.8.2](https://github.com/KyleFankx/Luce/releases/tag/v1.8.2) · 2026-12-27
 
 **同一张照片，只翻一次**　在「设置 → 预览」开启「合并同名 JPG 和 RAW」。同一文件夹内唯一对应的一对原片共用一个位置。先看 JPG，需要看 RAW 时按 `Ctrl+J`，再按返回。两张原有评分不同也不会自动改写。按数字键打星时，Luce 同步更新 JPG 元数据和 RAW 的 XMP。

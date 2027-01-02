@@ -52,6 +52,12 @@ namespace Luce
                 !sensor.Data.SourcePixels || !sensor.Bins.SequenceEqual(Histogram.Measure(sensor.Image)))
                 throw new InvalidDataException("RAW decode or histogram mismatch");
             var corrected = Decoder.Load(path, 0, measure: true);
+            if (string.Equals(Path.GetExtension(path), ".nef", StringComparison.OrdinalIgnoreCase))
+            {
+                var memory = Decoder.Load(path, 0, measure: true, bytes: File.ReadAllBytes(path));
+                if (!memory.Data.Sensor || !memory.Bins.SequenceEqual(corrected.Bins))
+                    throw new InvalidDataException("Buffered NEF differs from disk decode");
+            }
             var profile = RawPreview.ReadCorrections(path, null);
             if (!corrected.Data.Sensor || sensor.Data.Exposure != corrected.Data.Exposure || corrected.Data.W != sensor.Data.W || corrected.Data.H != sensor.Data.H ||
                 !corrected.Bins.SequenceEqual(Histogram.Measure(corrected.Image)) ||

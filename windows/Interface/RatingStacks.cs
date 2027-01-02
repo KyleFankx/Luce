@@ -100,6 +100,34 @@ namespace Luce
             }
         }
 
+        async void ClearStack(int stars, RatingStack group)
+        {
+            if (busy || exiting || opening != null || ratings.IsSaving || panelMode != PanelMode.Stacks) return;
+            string question = "清除本组 " + group.Count + " 张照片的 " + stars + " 星评分？合并组将同步清除 JPG 和 RAW 评分。此操作无法撤销。";
+            if (MessageBox.Show(this, question, "Luce", MessageBoxButton.YesNo,
+                MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            if (busy || exiting || opening != null || panelMode != PanelMode.Stacks ||
+                !fields.Children.OfType<Grid>().Any(row => row.Tag == group)) return;
+            Stop();
+            busy = true;
+            int saved = 0;
+            try
+            {
+                foreach (var item in group.Items)
+                    if (await ratings.ClearAsync(item, stars)) saved++;
+            }
+            finally
+            {
+                busy = false;
+                ResumeClose();
+            }
+            if (exiting || closeRequested) return;
+            RefreshRating();
+            PaintStrip();
+            if (panelMode == PanelMode.Stacks) RefreshStacks();
+            Notify("已清除 " + saved + " 张评分，跳过或失败 " + (group.Count - saved) + " 张");
+        }
+
         Image StackRow(int stars, RatingStack group)
         {
             var row = new Grid { Height = 66, Tag = group, Background = Brushes.Transparent, Cursor = Cursors.Hand };
@@ -115,12 +143,21 @@ namespace Luce
                 });
             }
             var line = Place(row, Line(HorizontalAlignment.Left));
-            line.Margin = new Thickness(89, 0, 0, 0);
+            line.Margin = new Thickness(78, 0, 0, 0);
             if (stars == 0) line.Children.Add(Label("未评分", 12.5, Dim));
-            for (int i = 0; i < stars; i++) line.Children.Add(Icon("star", 15, Yellow, true));
-            var count = Place(row, Label(group.Count + " 张", 12));
+            for (int i = 0; i < stars; i++) line.Children.Add(Icon("star", 13, Yellow, true));
+            var count = Place(row, Label(group.Count + " 张", 11));
+            count.ToolTip = group.Paths.Count + " 个文件（含已有 XMP）";
             count.HorizontalAlignment = HorizontalAlignment.Right;
-            count.Margin = new Thickness(0, 0, 38, 0);
+            count.Margin = new Thickness(0, 0, 68, 0);
+            if (stars > 0)
+            {
+                var clear = ActionButton(row, null, "清除这组评分", () => ClearStack(stars, group), 32);
+                clear.Content = "清零";
+                clear.FontSize = 11;
+                clear.HorizontalAlignment = HorizontalAlignment.Right;
+                clear.Margin = new Thickness(0, 0, 32, 0);
+            }
             var copy = ActionButton(row, "copy", "复制这一组文件", delegate
             {
                 try { Clipboard.SetDataObject(FileDrop(group.Paths.ToArray()), true); Notify("已复制 " + group.Count + " 张，可在文件夹中粘贴"); }

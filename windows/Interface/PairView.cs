@@ -10,11 +10,13 @@ namespace Luce
 
         void ShowPairs(List<Photo> files, Photo selected)
         {
-            var list = PhotoPairs.Group(files);
+            var list = PhotoPairs.Group(files, acrossFolders);
             Reset(list, list.IndexOf(selected.Jpeg), false);
         }
 
-        void TogglePairs()
+        void TogglePairs() { SetPairMode(!mergePairs, false); }
+
+        void SetPairMode(bool merge, bool across)
         {
             if (busy || opening != null || reviewing != null || exporting != null || ratings.IsSaving)
             {
@@ -22,17 +24,17 @@ namespace Luce
                 Notify("请等当前任务完成后再切换");
                 return;
             }
-            mergePairs = !mergePairs;
+            mergePairs = merge;
+            acrossFolders = across;
             dragFormat = RatingStack.Format.Both;
             SavePreferences();
-            if (Current == null || isFavorites) return;
-            var all = PhotoPairs.Expand(photos).ToList();
+            if (Current == null || isFavorites) { ShowSettings(); return; }
+            var all = PhotoLibrary.Sorted(PhotoPairs.Expand(photos), CancellationToken.None);
             if (mergePairs) ShowPairs(all, Current);
             else
             {
                 foreach (var item in all) item.Partner = null;
-                var list = PhotoLibrary.Sorted(all, CancellationToken.None);
-                Reset(list, list.IndexOf(Current), false);
+                Reset(all, all.IndexOf(Current), false);
             }
             ShowSettings();
         }

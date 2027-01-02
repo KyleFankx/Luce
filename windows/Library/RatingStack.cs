@@ -25,7 +25,8 @@ namespace Luce
 
         public readonly List<string> Paths = new List<string>();
         public Photo Cover;
-        public int Count;
+        public readonly List<Photo> Items = new List<Photo>();
+        public int Count { get { return Items.Count; } }
 
         // Snapshot UI-owned state before doing file I/O. A preview may finish at any time.
         public struct Entry
@@ -62,7 +63,7 @@ namespace Luce
                 catch (InvalidDataException) { continue; }
                 catch (ArgumentException) { continue; }
                 var group = groups[stars];
-                group.Count++;
+                group.Items.Add(entry.Item);
                 if (group.Cover == null || entry.HasThumb) group.Cover = entry.Item;
                 foreach (string path in entry.Files)
                 {

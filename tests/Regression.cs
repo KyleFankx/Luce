@@ -190,7 +190,7 @@ namespace Luce
         async Task CheckPairs(string folder)
         {
             string jpg = Path.Combine(folder, "Pair.JPG");
-            string raw = Path.Combine(folder, "pair.nef");
+            string raw = Path.Combine(Directory.CreateDirectory(Path.Combine(folder, "raw")).FullName, "pair.nef");
             string sidecar = Rating.Sidecar(raw);
             var sample = Environment.GetEnvironmentVariable("LUCE_TEST_NEF");
             File.Copy("windows/Assets/cover.jpg", jpg);
@@ -202,9 +202,13 @@ namespace Luce
                 var b = new Photo(raw);
                 var other = new Photo(Path.Combine(folder, "elsewhere", "pair.nef"));
                 Require(PhotoPairs.Group(new List<Photo> { a, other }).Count == 2, "Cross-folder match");
-                Require(PhotoPairs.Group(new List<Photo> { a, b, new Photo(Path.ChangeExtension(raw, ".arw")) }).Count == 3,
+                var local = new Photo(Path.ChangeExtension(jpg, ".nef"));
+                Require(PhotoPairs.Group(new List<Photo> { a, local, other }, true).Count == 2 &&
+                    a.Partner == local && other.Partner == null, "Local pair must win");
+                Require(PhotoPairs.Group(new List<Photo> { a, local, new Photo(Path.ChangeExtension(local.FileName, ".arw")) }).Count == 3,
                     "Ambiguous RAWs merged");
-                Require(PhotoPairs.Group(new List<Photo> { a, b, other }).Count == 2 && a.Partner == b, "Pair missing");
+                Require(PhotoPairs.Group(new List<Photo> { a, b, other }, true).Count == 3, "Ambiguous cross-folder pair");
+                Require(PhotoPairs.Group(new List<Photo> { a, b }, true).Count == 1 && a.Partner == b, "Pair missing");
                 int errors = 0;
                 var writer = new RatingQueue((p, e) => errors++);
                 Require(await writer.ApplySuggestionAsync(a, 1, a.Revision, () => true) &&
@@ -226,11 +230,11 @@ namespace Luce
                 writer.Set(b, 0);
                 await writer.DrainAsync();
                 Require(PhotoData.ReadStars(jpg) == 0 && Rating.ReadSidecar(raw, -2) == 0, "Pair clearing");
-                mergePairs = true;
+                mergePairs = acrossFolders = true;
                 SavePreferences();
-                mergePairs = false;
+                mergePairs = acrossFolders = false;
                 ReadPreferences();
-                Require(mergePairs, "Pair setting not saved");
+                Require(mergePairs && acrossFolders, "Pair setting not saved");
                 Open(jpg, Path.Combine(folder, "1.jpg"));
                 await Until(() => opening == null && photos.Count == 2, "Pair start");
                 AddPaths(new[] { raw });
@@ -254,7 +258,7 @@ namespace Luce
                     var stack = RatingStack.Collect(new[] { entry }, System.Threading.CancellationToken.None)[3];
                     var expected = format == RatingStack.Format.Both ? new[] { jpg, raw, sidecar } :
                         format == RatingStack.Format.Raw ? new[] { raw, sidecar } : new[] { jpg };
-                    Require(stack.Count == 1 && stack.Paths.SequenceEqual(expected), "Wrong stack export");
+                    Require(stack.Count == 1 && stack.Items.Single() == Current.Jpeg && stack.Paths.SequenceEqual(expected), "Wrong stack export");
                     Require(PhotoDragPaths(Current, false).SequenceEqual(expected.Where(f => f != sidecar)), "Drag format");
                 }
                 var held = picture.Source;
@@ -280,6 +284,9 @@ namespace Luce
                 Require(photos.Any(p => p.FileName == jpg), "RAW left in preload window");
                 Select(photos.FindIndex(p => p.FileName == jpg));
                 await Until(() => Current.FileName == jpg && Current.Original != null, "Restore JPEG");
+                Require(!await ratings.ClearAsync(Current, 2) && PhotoData.ReadStars(jpg) == 3, "Wrong group cleared");
+                Require(await ratings.ClearAsync(Current, 3) && PhotoData.ReadStars(jpg) == 0 &&
+                    Rating.ReadSidecar(raw, -1) == 0 && Current.Stars == 0 && Current.Partner.Stars == 0, "Clear pair");
                 TogglePairs();
                 await Until(() => photos.Count == 4 && photos.All(p => p.LoadFinished), "Split");
                 Require(Current.FileName == jpg && photos.All(p => p.Partner == null), "Split lost selection");
@@ -291,6 +298,7 @@ namespace Luce
                 File.Delete(jpg);
                 File.Delete(raw);
                 File.Delete(sidecar);
+                Directory.Delete(Path.GetDirectoryName(raw));
             }
         }
 

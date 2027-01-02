@@ -289,7 +289,7 @@ namespace Luce
             string backup = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
             byte[] written;
             if (!IsJpeg(jpg) || !Photo.IsRaw(raw) ||
-                !PhotoLibrary.Paths.Equals(Path.ChangeExtension(jpg, null), Path.ChangeExtension(raw, null)))
+                !PhotoLibrary.Paths.Equals(Path.GetFileNameWithoutExtension(jpg), Path.GetFileNameWithoutExtension(raw)))
                 throw new ArgumentException("无效的 JPG 和 RAW 配对。");
             bool existed = File.Exists(target);
             rawBytes = Save(raw, stars, backup, out written);

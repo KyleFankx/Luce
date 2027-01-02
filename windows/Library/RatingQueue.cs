@@ -37,21 +37,30 @@ namespace Luce
             return pending;
         }
 
-        async Task<bool> SaveAsync(Task previous, Photo photo, int stars, int revision, Func<bool> matchesFile)
+        public Task<bool> ClearAsync(Photo photo, int expectedStars)
+        {
+            if (photo.IsCamera || photo != photo.Jpeg || expectedStars < 1 || expectedStars > 5) return Task.FromResult(false);
+            var pending = SaveAsync(tail, photo, 0, photo.Revision,
+                () => PhotoData.ReadStars(photo.FileName) == expectedStars, requireUnrated: false);
+            tail = pending;
+            return pending;
+        }
+
+        async Task<bool> SaveAsync(Task previous, Photo photo, int stars, int revision, Func<bool> matchesFile, bool requireUnrated = true)
         {
             var raw = photo.Partner;
             int rawRevision = raw == null ? 0 : raw.Revision;
             await previous;
             // Rapid key presses supersede pending edits, including a review of an older revision.
             if (photo.Revision != revision || (raw != null && raw.Revision != rawRevision)) return false;
-            bool suggested = matchesFile != null;
-            if (suggested && !photo.Unrated) return false;
+            bool guarded = matchesFile != null;
+            if (guarded && requireUnrated && !photo.Unrated) return false;
             try
             {
                 long rawBytes = 0;
                 long bytes = await Task.Run(() =>
                 {
-                    if (suggested && !matchesFile()) return -1L;
+                    if (guarded && !matchesFile()) return -1L;
                     return raw == null ? Rating.Save(photo.FileName, stars) :
                         Rating.SavePair(photo.FileName, raw.FileName, stars, out rawBytes);
                 });
@@ -60,14 +69,14 @@ namespace Luce
                 if (raw != null)
                 {
                     raw.ConfirmRating(stars, rawBytes);
-                    if (suggested && raw.Revision == rawRevision) raw.EditRating(stars);
+                    if (guarded && raw.Revision == rawRevision) raw.EditRating(stars);
                 }
-                if (suggested && photo.Revision == revision) photo.EditRating(stars);
+                if (guarded && photo.Revision == revision) photo.EditRating(stars);
                 return true;
             }
             catch (Exception error)
             {
-                if (!suggested && photo.Revision == revision)
+                if (!guarded && photo.Revision == revision)
                 {
                     photo.RestoreRating();
                     if (raw != null && raw.Revision == rawRevision) raw.RestoreRating();
